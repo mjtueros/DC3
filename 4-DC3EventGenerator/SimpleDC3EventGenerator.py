@@ -39,13 +39,14 @@ def _rm2_worker(task):
         site_altitude,
         xmax_dist_km,
         threshold,
+        collect_stats,
     ) = task
     ant_pos_shifted = np.copy(_MP_ANT_POS)
     ant_pos_shifted[:, 0] -= core_try[0]
     ant_pos_shifted[:, 1] -= core_try[1]
     ant_pos_shifted[:, 2] += site_altitude
 
-    traces = rmi2.AntennaInterpolator(
+    res = rmi2.AntennaInterpolator(
         _MP_RM2_LIB,
         primary,
         energy_EeV,
@@ -55,12 +56,18 @@ def _rm2_worker(task):
         False,
         ant_pos_shifted,
         XmaxDistance_km=xmax_dist_km,
+        return_stats=collect_stats,
     )
+    if collect_stats:
+        traces, rm_stats = res
+    else:
+        traces, rm_stats = res, None
+
     ant_ids = list(range(len(_MP_ANT_POS)))
-    trig_try, amp_try = rmi2.TriggeredAntennas(
+    trig_try, amp_try, time_try = rmi2.TriggeredAntennas(
         traces, ant_ids, threshold, Filter=False, Lowcut=30e6, Highcut=80e6, fs=2e9
     )
-    return core_idx, trig_try, amp_try
+    return core_idx, trig_try, amp_try, time_try, rm_stats
 
 # ==============================================================================
 # MODULAR CONE SELECTION (Physics / Geometry)
@@ -166,6 +173,7 @@ EVENT_TABLES_SQL = """
             Rel_W REAL,
             Rel_U REAL,
             Amplitude REAL,
+            TriggerTime REAL,
             FOREIGN KEY(EventID) REFERENCES Events(EventID)
         );
         CREATE TABLE IF NOT EXISTS TestedCores (
@@ -206,6 +214,119 @@ def init_database(db_path, run_settings=None):
     OutputDatabase.write_run_settings(conn, run_settings or {})
     conn.commit()
     return conn
+
+
+def init_rm_stats_database(stats_db_path, rm_library):
+    """
+    Initializes the separate SQLite database used to store raw RadioMorphing2
+    statistics when ``save_RM_stats = True``.
+    """
+    conn = sqlite3.connect(stats_db_path)
+    c = conn.cursor()
+    c.executescript("""
+        CREATE TABLE IF NOT EXISTS LibraryFiles (
+            Filename TEXT PRIMARY KEY,
+            ThetaRef REAL,
+            AzRef REAL,
+            DSim REAL
+        );
+        CREATE TABLE IF NOT EXISTS CallStats (
+            CallID INTEGER PRIMARY KEY AUTOINCREMENT,
+            ShowerName TEXT,
+            EventName TEXT,
+            CoreIdx INTEGER,
+            PrimaryType TEXT,
+            Energy_EeV REAL,
+            Zenith_Deg REAL,
+            Azimuth_Deg REAL,
+            NAntTotal INTEGER,
+            NInterpolated INTEGER,
+            NInnerRing INTEGER,
+            NTriggered INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS PlaneUsage (
+            CallID INTEGER,
+            Filename TEXT,
+            NAntennas INTEGER,
+            FOREIGN KEY(CallID) REFERENCES CallStats(CallID)
+        );
+        CREATE TABLE IF NOT EXISTS InterpolatedAmplitudes (
+            CallID INTEGER,
+            Amplitude REAL,
+            FOREIGN KEY(CallID) REFERENCES CallStats(CallID)
+        );
+        CREATE INDEX IF NOT EXISTS idx_plane_usage_file ON PlaneUsage(Filename);
+        CREATE INDEX IF NOT EXISTS idx_plane_usage_call ON PlaneUsage(CallID);
+        CREATE INDEX IF NOT EXISTS idx_interp_amp_call ON InterpolatedAmplitudes(CallID);
+    """)
+    if rm_library and "planes" in rm_library:
+        lib_rows = [
+            (plane["filename"], plane["theta_ref"], plane["az_ref"], plane["d_sim"])
+            for planes_list in rm_library["planes"].values()
+            for plane in planes_list
+        ]
+        c.executemany(
+            "INSERT OR IGNORE INTO LibraryFiles (Filename, ThetaRef, AzRef, DSim) VALUES (?, ?, ?, ?)",
+            lib_rows,
+        )
+    conn.commit()
+    return conn
+
+
+def record_rm_stats(
+    stats_conn,
+    shower_name,
+    event_name,
+    core_idx,
+    primary,
+    energy_eev,
+    zenith,
+    azimuth,
+    n_triggered,
+    rm_stats,
+):
+    """Records one RadioMorphing2 call's statistics into the RMStats database."""
+    c = stats_conn.cursor()
+    c.execute(
+        """
+        INSERT INTO CallStats (
+            ShowerName, EventName, CoreIdx, PrimaryType,
+            Energy_EeV, Zenith_Deg, Azimuth_Deg,
+            NAntTotal, NInterpolated, NInnerRing, NTriggered
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            shower_name,
+            event_name,
+            int(core_idx),
+            primary,
+            float(energy_eev),
+            float(zenith),
+            float(azimuth),
+            int(rm_stats["n_antennas_total"]),
+            int(rm_stats["n_interpolated"]),
+            int(rm_stats["n_inner_ring"]),
+            int(n_triggered),
+        ),
+    )
+    call_id = c.lastrowid
+
+    plane_usage = rm_stats.get("plane_usage") or {}
+    if plane_usage:
+        c.executemany(
+            "INSERT INTO PlaneUsage (CallID, Filename, NAntennas) VALUES (?, ?, ?)",
+            [(call_id, fname, int(cnt)) for fname, cnt in plane_usage.items()],
+        )
+
+    max_amps = rm_stats.get("max_amplitudes") or []
+    if max_amps:
+        c.executemany(
+            "INSERT INTO InterpolatedAmplitudes (CallID, Amplitude) VALUES (?, ?)",
+            [(call_id, float(amp)) for amp in max_amps],
+        )
+
+    if call_id % 100 == 0:
+        stats_conn.commit()
 
 def append_problem(db_path, run_settings, showers_db):
     """
@@ -304,16 +425,22 @@ def main():
     if n_workers < 1:
         print(f"ERROR: n_workers must be >= 1, got {n_workers}.")
         sys.exit(1)
+    save_RM_stats = sec.getboolean("save_RM_stats", fallback=False)
+    if save_RM_stats and Interpolator != "RadioMorphing2":
+        print(f"WARNING: save_RM_stats is only supported for Interpolator=RadioMorphing2. Disabling save_RM_stats.")
+        save_RM_stats = False
 
     save_traces_raw = sec.get("save_traces", fallback="False").strip()
     if save_traces_raw.lower() in ("true", "yes", "1", "all"):
         save_traces = "all"
+    elif save_traces_raw.lower() in ("nonzero", "non-zero", "non_zero"):
+        save_traces = "nonzero"
     elif save_traces_raw.lower() in ("triggered", "trig"):
         save_traces = "triggered"
     elif save_traces_raw.lower() in ("false", "no", "0", "none", "off", ""):
         save_traces = False
     else:
-        print(f"ERROR: Unknown value for save_traces: '{save_traces_raw}'. Use True, False, 'all', or 'triggered'.")
+        print(f"ERROR: Unknown value for save_traces: '{save_traces_raw}'. Use True, False, 'all', 'nonzero', or 'triggered'.")
         sys.exit(1)
 
     if save_traces and Interpolator not in ("RadioMorphing", "RadioMorphing2"):
@@ -442,6 +569,13 @@ def main():
         conn = init_database(out_db, run_settings)
         cursor = conn.cursor()
 
+    rm_stats_conn = None
+    if save_RM_stats and Interpolator == "RadioMorphing2":
+        out_stem = out_db[:-7] if out_db.endswith(".sqlite") else out_db
+        rm_stats_db_path = f"{out_stem}_RMStats.sqlite"
+        rm_stats_conn = init_rm_stats_database(rm_stats_db_path, rm2_library)
+        print(f"Saving RadioMorphing2 statistics to {rm_stats_db_path}")
+
     # Variables for dry-run plotting
     plot_all_cores, plot_triggered_cores = [], []
     in_zen, in_az, in_egy, in_wgt = [], [], [], []
@@ -542,11 +676,25 @@ def main():
                         site_altitude,
                         xmax_dist_km,
                         threshold,
+                        save_RM_stats,
                     )
                     for c_idx, core_try in enumerate(core_tries)
                 ]
                 chunksize = max(1, cores_per_event // (n_workers * 2))
-                for c_idx, trig_try, amp_try in rm2_pool.map(_rm2_worker, tasks, chunksize=chunksize):
+                for c_idx, trig_try, amp_try, time_try, rm_stats in rm2_pool.map(_rm2_worker, tasks, chunksize=chunksize):
+                    if rm_stats_conn is not None and rm_stats is not None:
+                        record_rm_stats(
+                            rm_stats_conn,
+                            row["ShowerName"],
+                            unique_event_name,
+                            c_idx,
+                            primary,
+                            energy_EeV,
+                            zenith,
+                            azimuth,
+                            len(trig_try),
+                            rm_stats,
+                        )
                     core_try = core_tries[c_idx]
                     xmax_try = core_try + (xmax_dist_km * 1000.0 * k_vector)
                     hit = len(trig_try) >= min_trigger
@@ -554,7 +702,7 @@ def main():
                     if hit:
                         n_triggers += 1
                         if first_trigger is None:
-                            first_trigger = (core_try, xmax_try, trig_try, amp_try)
+                            first_trigger = (core_try, xmax_try, trig_try, amp_try, time_try)
                             if save_traces:
                                 ant_pos_shifted = np.copy(ant_pos)
                                 ant_pos_shifted[:, 0] -= core_try[0]
@@ -573,7 +721,7 @@ def main():
                                 )
             else:
                 # Test cores_per_event core positions, without stopping at the first trigger (issue #47)
-                for core_try in core_tries:
+                for c_idx, core_try in enumerate(core_tries):
                     # k_vector points to where the shower comes from, so Xmax is xmax_dist up the axis from the core.
                     # Core and antennas are both in the site CS, so Xmax is too.
                     xmax_try = core_try + (xmax_dist_km * 1000.0 * k_vector)
@@ -594,21 +742,39 @@ def main():
                         if Interpolator == "RadioMorphing":
                             Traces = rmi.AntennaInterpolator(RadioMorphingPath, primary, energy_EeV, zenith, azimuth, site_altitude, False, ant_pos_shifted)
                             AntennaIds = list(range(len(ant_pos)))
-                            trig_try, amp_try = rmi.TriggeredAntennas(Traces, AntennaIds, threshold, Filter = False, Lowcut = 30e6, Highcut = 80e6, fs = 2e9)
+                            trig_try, amp_try, time_try = rmi.TriggeredAntennas(Traces, AntennaIds, threshold, Filter = False, Lowcut = 30e6, Highcut = 80e6, fs = 2e9)
                         else:
-                            Traces = rmi2.AntennaInterpolator(rm2_library, primary, energy_EeV, zenith, azimuth, site_altitude, False, ant_pos_shifted, XmaxDistance_km=xmax_dist_km)
+                            res = rmi2.AntennaInterpolator(rm2_library, primary, energy_EeV, zenith, azimuth, site_altitude, False, ant_pos_shifted, XmaxDistance_km=xmax_dist_km, return_stats=save_RM_stats)
+                            if save_RM_stats:
+                                Traces, rm_stats = res
+                            else:
+                                Traces, rm_stats = res, None
                             AntennaIds = list(range(len(ant_pos)))
-                            trig_try, amp_try = rmi2.TriggeredAntennas(Traces, AntennaIds, threshold, Filter = False, Lowcut = 30e6, Highcut = 80e6, fs = 2e9)
+                            trig_try, amp_try, time_try = rmi2.TriggeredAntennas(Traces, AntennaIds, threshold, Filter = False, Lowcut = 30e6, Highcut = 80e6, fs = 2e9)
+                            if rm_stats_conn is not None and rm_stats is not None:
+                                record_rm_stats(
+                                    rm_stats_conn,
+                                    row["ShowerName"],
+                                    unique_event_name,
+                                    c_idx,
+                                    primary,
+                                    energy_EeV,
+                                    zenith,
+                                    azimuth,
+                                    len(trig_try),
+                                    rm_stats,
+                                )
 
                     elif Interpolator == "select_cone":
                         trig_try, amp_try = select_cone(xmax_try, zenith, azimuth, ant_pos, cone_angle)
+                        time_try = [None] * len(trig_try)
                     
                     hit = len(trig_try) >= min_trigger
                     tested_cores.append((core_try, hit))
                     if hit:
                         n_triggers += 1
                         if first_trigger is None:
-                            first_trigger = (core_try, xmax_try, trig_try, amp_try)
+                            first_trigger = (core_try, xmax_try, trig_try, amp_try, time_try)
                             if save_traces and Interpolator in ("RadioMorphing", "RadioMorphing2"):
                                 first_traces = Traces.copy()
 
@@ -616,7 +782,7 @@ def main():
             # area where this shower triggers, as in nature. Without a trigger, keep the last core tested.
             triggered = first_trigger is not None
             if triggered:
-                core_pos, xmax_pos, trig_idx, amplitudes = first_trigger
+                core_pos, xmax_pos, trig_idx, amplitudes, trig_times = first_trigger
                 success_count += 1
             else:
                 core_pos, xmax_pos = core_try, xmax_try
@@ -664,7 +830,7 @@ def main():
                 # Only insert antennas if it actually triggered
                 if triggered:
                     ant_inserts = []
-                    for idx, amp in zip(trig_idx, amplitudes):
+                    for idx, amp, t_trig in zip(trig_idx, amplitudes, trig_times):
                         #ant_pos is in site CS, and core_pos is in site CS too, so the difference is the relative position
                         rel_pos = ant_pos[idx] - core_pos
                         ant_inserts.append(
@@ -675,12 +841,13 @@ def main():
                                 rel_pos[1],
                                 rel_pos[2],
                                 amp,
+                                t_trig,
                             )
                         )
                         
                     cursor.executemany("""
-                        INSERT INTO TriggeredAntennas (EventID, AntennaID, Rel_N, Rel_W, Rel_U, Amplitude)
-                        VALUES (?, ?, ?, ?, ?, ?)
+                        INSERT INTO TriggeredAntennas (EventID, AntennaID, Rel_N, Rel_W, Rel_U, Amplitude, TriggerTime)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
                     """, ant_inserts)
                     print(f"Event {unique_event_name}: {n_triggers} of {cores_per_event} cores triggered; the kept core has {len(trig_idx)} antennas.")
 
@@ -688,6 +855,11 @@ def main():
                     if save_traces and first_traces is not None:
                         if save_traces == "triggered":
                             ant_indices = trig_idx
+                        elif save_traces == "nonzero":
+                            ant_indices = [
+                                idx for idx in range(len(ant_pos))
+                                if np.any(first_traces[idx, 1:] != 0.0)
+                            ]
                         else:  # "all"
                             ant_indices = range(len(ant_pos))
 
@@ -720,6 +892,10 @@ def main():
                 cursor.executemany("INSERT INTO TestedCores (EventID, Core_N, Core_W, Triggered) VALUES (?, ?, ?, ?)", core_inserts)
                 conn.commit()
                 
+    if rm_stats_conn is not None:
+        rm_stats_conn.commit()
+        rm_stats_conn.close()
+
     if rm2_pool is not None:
         rm2_pool.close()
         rm2_pool.join()

@@ -158,10 +158,19 @@ def TriggeredAntennas(IndividualTraces, AntennaID, Threshold = 12, Filter = Fals
         High cut frecuency of the bandpass filter in Hz, 80Mhz by default.
     fs : float
         Sampling frecuency of the signal in Hz, 2GHz by default.
+    Returns:
+    --------
+    TriggeredAntennas : list of int
+        IDs of antennas whose peak electric-field magnitude exceeds Threshold.
+    Amplitudes : list of float
+        Peak electric-field magnitude in µV/m for each triggered antenna.
+    TriggerTimes : list of float
+        Time in ns when the electric-field magnitude first exceeds Threshold.
     """
     
     TriggeredAntennas = []
     Amplitudes = []
+    TriggerTimes = []
     for i in range(len(IndividualTraces)):
         [t, Ex, Ey, Ez] = IndividualTraces[i]
         
@@ -171,9 +180,12 @@ def TriggeredAntennas(IndividualTraces, AntennaID, Threshold = 12, Filter = Fals
             Ez = ButterFilter(Ez, Lowcut, Highcut, fs)
             
         module = np.sqrt(Ex**2 + Ey**2 + Ez**2)
-        if max(module) > Threshold:
-            TriggeredAntennas = TriggeredAntennas + [int(AntennaID[i])]
-            Amplitudes = Amplitudes + [max(module)]
+        peak = float(np.max(module))
+        if peak > Threshold:
+            trig_idx = int(np.argmax(module > Threshold))
+            TriggeredAntennas.append(int(AntennaID[i]))
+            Amplitudes.append(peak)
+            TriggerTimes.append(float(t[trig_idx]))
     
-    return TriggeredAntennas, Amplitudes
+    return TriggeredAntennas, Amplitudes, TriggerTimes
 

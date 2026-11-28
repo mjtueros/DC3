@@ -58,7 +58,8 @@ def run_radiomorphing(
     rm_library: Dict[str, Any],
     target_shower: Dict[str, Any],
     target_antennas: np.ndarray,
-) -> np.ndarray:
+    return_stats: bool = False,
+):
     """
     Interpolate radio traces for a target shower and target antenna array.
 
@@ -78,9 +79,15 @@ def run_radiomorphing(
           (default ``1e6``).
         - ``"fluctuations"`` (bool, optional): Enable shower-to-shower
           fluctuations (default ``False``).
+        - ``"xmax_distance_km"`` (float, optional): Precomputed Xmax distance
+          in km.
     target_antennas : np.ndarray, shape (N, 3)
         Target antenna coordinates in meters: ``x, y`` centered on the shower
         core at ground level, and ``z`` in meters ASL.
+    return_stats : bool, optional
+        If True, return ``(traces, stats)`` where ``stats`` is a dictionary
+        with plane usage counts, inner-ring exception counts, and per-antenna
+        peak amplitudes.
 
     Returns
     -------
@@ -89,6 +96,8 @@ def run_radiomorphing(
         channel 0 is time (``ns``) and channels 1..3 are ``Ex, Ey, Ez``
         (``uV/m`` for ``efield``/``filtered`` modes, ``uV`` for ``voltage``).
         Antennas outside the reference starshape domain are zero-filled.
+    stats : dict, optional
+        Returned only when ``return_stats=True``.
     """
     antennas = _validate_inputs(rm_library, target_shower, target_antennas)
     n_ant = len(antennas)
@@ -99,6 +108,9 @@ def run_radiomorphing(
     dt = float(first_plane["dt"])
 
     traces_out = np.zeros((n_ant, 4, ntbins), dtype=np.float64)
+    plane_usage: Dict[str, int] = {}
+    n_inner_ring = 0
+    max_amplitudes = []
 
     index_all, selected_planes, _, xmax_pos = select_planes_for_target(
         rm_library, antennas, target_shower
@@ -184,5 +196,23 @@ def run_radiomorphing(
             )
             traces_out[ant_idx, 0, :] = t_axis
             traces_out[ant_idx, 1:, :] = trace_xyz
+
+            if return_stats:
+                fname = ref_plane["filename"]
+                plane_usage[fname] = plane_usage.get(fname, 0) + 1
+                if s1 == s2 and s3 == s4:
+                    n_inner_ring += 1
+                peak_e = float(np.max(np.sqrt(np.sum(trace_xyz**2, axis=0))))
+                max_amplitudes.append(peak_e)
+
+    if return_stats:
+        stats = {
+            "n_antennas_total": n_ant,
+            "n_interpolated": len(max_amplitudes),
+            "n_inner_ring": n_inner_ring,
+            "plane_usage": plane_usage,
+            "max_amplitudes": max_amplitudes,
+        }
+        return traces_out, stats
 
     return traces_out

@@ -109,134 +109,95 @@ def load_simulated_trace(sim_dir, event_name, shower_name, ant_id):
     return None
 
 
-def plot_trace_comparison(trace_fig, ev_name, ant_id, rel_pos, interp_data, sim_data):
+def plot_trace_comparison(trace_fig, ev_name, selected_antennas):
     """
-    Plots interpolated vs simulated traces and relative differences on trace_fig.
-    interp_data: tuple of (t, Ex, Ey, Ez) or None
-    sim_data: tuple of (t, Ex, Ey, Ez) or None
-    rel_pos: tuple of (Rel_N, Rel_W, Rel_U)
+    Plots interpolated vs simulated traces (and relative differences when both exist)
+    for all selected antennas on trace_fig using absolute time (ns).
+    selected_antennas: dict mapping ant_id -> {"interp": (t,Ex,Ey,Ez)|None, "sim": (t,Ex,Ey,Ez)|None, "rel_pos": (N,W,U)}
     """
     trace_fig.clf()
 
-    if interp_data is None and sim_data is None:
+    if not selected_antennas:
         ax = trace_fig.add_subplot(111)
-        ax.text(0.5, 0.5, f"No trace data found for Antenna {ant_id}",
+        ax.text(0.5, 0.5, "No antennas selected.\nLeft-click antennas on the map to toggle.",
                 ha='center', va='center', fontsize=12)
         trace_fig.canvas.draw_idle()
         return
 
-    # Subplot configuration: 3 rows x 2 cols if sim_data is available, else 3 rows x 1 col
-    has_sim = sim_data is not None and interp_data is not None
+    any_both = any(
+        info["interp"] is not None and info["sim"] is not None
+        for info in selected_antennas.values()
+    )
 
-    if has_sim:
-        t_int, ex_int, ey_int, ez_int = interp_data
-        t_sim, ex_sim, ey_sim, ez_sim = sim_data
-        
-        ex_sim=ex_sim
-        ey_sim=ey_sim
-        ez_sim=ez_sim
+    colors = plt.rcParams['axes.prop_cycle'].by_key()['color']
+    ncols = 2 if any_both else 1
+    axs = trace_fig.subplots(3, ncols, sharex=True)
+    if ncols == 1:
+        axs = axs[:, np.newaxis]
 
-        # Align relative time axes: tau = t - t[0]
-        tau_int = t_int - t_int[0]
-        tau_sim = t_sim - t_sim[0]
-        print("t0 sim", t_sim[0])
-        print("t0 int", t_int[0])
+    pol_names = ["Ex", "Ey", "Ez"]
+    for idx_ant, (ant_id, info) in enumerate(selected_antennas.items()):
+        col = colors[idx_ant % len(colors)]
+        interp_data = info["interp"]
+        sim_data = info["sim"]
 
-        # Resample sim onto tau_int if lengths differ
-        if len(tau_sim) != len(tau_int) or not np.allclose(tau_sim, tau_int):
-            ex_sim_resamp = np.interp(tau_int, tau_sim, ex_sim)
-            ey_sim_resamp = np.interp(tau_int, tau_sim, ey_sim)
-            ez_sim_resamp = np.interp(tau_int, tau_sim, ez_sim)
-        else:
-            ex_sim_resamp, ey_sim_resamp, ez_sim_resamp = ex_sim, ey_sim, ez_sim
+        if interp_data is not None and sim_data is not None:
+            t_int, ex_int, ey_int, ez_int = interp_data
+            t_sim, ex_sim, ey_sim, ez_sim = sim_data
+            ex_sim_r = np.interp(t_int, t_sim, ex_sim, left=0.0, right=0.0)
+            ey_sim_r = np.interp(t_int, t_sim, ey_sim, left=0.0, right=0.0)
+            ez_sim_r = np.interp(t_int, t_sim, ez_sim, left=0.0, right=0.0)
 
-        pols = [
-            ("Ex", ex_int, ex_sim_resamp),
-            ("Ey", ey_int, ey_sim_resamp),
-            ("Ez", ez_int, ez_sim_resamp),
-        ]
+            s_ints = [ex_int, ey_int, ez_int]
+            s_sims = [ex_sim, ey_sim, ez_sim]
+            s_sims_r = [ex_sim_r, ey_sim_r, ez_sim_r]
 
-        axs = trace_fig.subplots(3, 2, sharex=True)
+            for i in range(3):
+                ax_wf = axs[i, 0]
+                ax_wf.plot(t_int, s_ints[i], color=col, lw=1.5, linestyle='-',
+                           label=f"Ant {ant_id} RM" if i == 0 else None)
+                ax_wf.plot(t_sim, s_sims[i], color=col, lw=1.3, linestyle='--', alpha=0.85,
+                           label=f"Ant {ant_id} ZHS" if i == 0 else None)
 
-        for i, (name, s_int, s_sim) in enumerate(pols):
-            ax_wf = axs[i, 0]
-            ax_diff = axs[i, 1]
+                ax_diff = axs[i, 1]
+                peak_sim = float(np.max(np.abs(s_sims[i])))
+                diff = s_ints[i] - s_sims_r[i]
+                rel_diff_pct = (diff / peak_sim) * 100.0 if peak_sim > 1e-9 else np.zeros_like(diff)
+                ax_diff.plot(t_int, rel_diff_pct, color=col, lw=1.2,
+                             label=f"Ant {ant_id}" if i == 0 else None)
 
-            # Waveform plot (Left)
-            ax_wf.plot(tau_int, s_int, color='tab:blue', lw=1.5, label='Interpolated (RM)')
-            ax_wf.plot(tau_int, s_sim, color='tab:orange', linestyle='--', lw=1.5, label='Simulated (ZHAireS)')
-            ax_wf.set_ylabel(f"{name} (µV/m)", fontsize=10)
-            ax_wf.grid(True, linestyle="--", alpha=0.5)
-            if i == 0:
-                ax_wf.legend(loc='upper right', fontsize=8)
+        elif interp_data is not None:
+            t_int, ex_int, ey_int, ez_int = interp_data
+            for i, s in enumerate((ex_int, ey_int, ez_int)):
+                axs[i, 0].plot(t_int, s, color=col, lw=1.5, linestyle='-',
+                               label=f"Ant {ant_id} RM" if i == 0 else None)
 
-            # Differences (Right)
-            diff = s_int - s_sim
-            peak_sim = np.max(np.abs(s_sim))
-            peak_int = np.max(np.abs(s_int))
+        elif sim_data is not None:
+            t_sim, ex_sim, ey_sim, ez_sim = sim_data
+            for i, s in enumerate((ex_sim, ey_sim, ez_sim)):
+                axs[i, 0].plot(t_sim, s, color=col, lw=1.5, linestyle='--',
+                               label=f"Ant {ant_id} ZHS" if i == 0 else None)
 
-            # Relative difference normalized to peak of simulated trace (%)
-            if peak_sim > 1e-9:
-                rel_diff_pct = (diff / peak_sim) * 100.0
-                dpeak_pct = ((peak_int - peak_sim) / peak_sim) * 100.0
-                nrmse_pct = (np.sqrt(np.mean(diff ** 2)) / peak_sim) * 100.0
-            else:
-                rel_diff_pct = np.zeros_like(diff)
-                dpeak_pct = 0.0
-                nrmse_pct = 0.0
+    for i, pname in enumerate(pol_names):
+        axs[i, 0].set_ylabel(f"{pname} (µV/m)", fontsize=10)
+        axs[i, 0].grid(True, linestyle="--", alpha=0.5)
+        if any_both:
+            axs[i, 1].axhline(0, color='black', linestyle=':', lw=0.8, alpha=0.7)
+            axs[i, 1].set_ylabel(f"Δ{pname} / Peak_sim (%)", fontsize=10)
+            axs[i, 1].grid(True, linestyle="--", alpha=0.5)
 
-            ax_diff.plot(tau_int, rel_diff_pct, color='tab:red', lw=1.2, label='Relative Error')
-            ax_diff.axhline(0, color='black', linestyle=':', lw=0.8, alpha=0.7)
-            ax_diff.set_ylabel(f"Δ{name} / Peak_sim (%)", fontsize=10)
-            ax_diff.grid(True, linestyle="--", alpha=0.5)
+    axs[0, 0].legend(loc='upper right', fontsize=8, ncol=2)
+    axs[2, 0].set_xlabel("Absolute Time (ns)", fontsize=10)
+    if any_both:
+        axs[0, 1].legend(loc='upper right', fontsize=8)
+        axs[2, 1].set_xlabel("Absolute Time (ns)", fontsize=10)
 
-            # Metrics in title
-            ax_diff.set_title(
-                f"Peak Sim: {peak_sim:.2f} µV/m | Peak Int: {peak_int:.2f} µV/m | ΔPeak: {dpeak_pct:+.1f}% | NRMSE: {nrmse_pct:.1f}%",
-                fontsize=8, loc='right', color='dimgray'
-            )
-
-        axs[2, 0].set_xlabel("Time relative to trace start (ns)", fontsize=10)
-        axs[2, 1].set_xlabel("Time relative to trace start (ns)", fontsize=10)
-
-        # Total envelope amplitude comparison
-        mod_int = np.sqrt(ex_int ** 2 + ey_int ** 2 + ez_int ** 2)
-        mod_sim = np.sqrt(ex_sim_resamp ** 2 + ey_sim_resamp ** 2 + ez_sim_resamp ** 2)
-        peak_mod_int = np.max(mod_int)
-        peak_mod_sim = np.max(mod_sim)
-        dmod_pct = ((peak_mod_int - peak_mod_sim) / peak_mod_sim * 100.0) if peak_mod_sim > 1e-9 else 0.0
-
-        trace_fig.suptitle(
-            f"Event: {ev_name} | Antenna: {ant_id}  (Rel pos: N={rel_pos[0]:.1f}m, W={rel_pos[1]:.1f}m, U={rel_pos[2]:.1f}m)\n"
-            f"Total |E| Peak: Interp={peak_mod_int:.2f} µV/m, Sim={peak_mod_sim:.2f} µV/m (Δ={dmod_pct:+.1f}%)",
-            fontsize=11
-        )
-
-    else:
-        # Only one source available (either interpolated or simulated)
-        is_interp = interp_data is not None
-        t, ex, ey, ez = interp_data if is_interp else sim_data
-        source_label = "Interpolated (RadioMorphing)" if is_interp else "Simulated (ZHAireS)"
-        tau = t - t[0]
-
-        axs = trace_fig.subplots(3, 1, sharex=True)
-        pols = [("Ex", ex), ("Ey", ey), ("Ez", ez)]
-
-        for i, (name, s) in enumerate(pols):
-            ax = axs[i]
-            ax.plot(tau, s, color='tab:blue' if is_interp else 'tab:orange', lw=1.5, label=source_label)
-            ax.set_ylabel(f"{name} (µV/m)", fontsize=10)
-            ax.grid(True, linestyle="--", alpha=0.5)
-            ax.legend(loc='upper right', fontsize=8)
-
-        axs[2].set_xlabel("Time relative to trace start (ns)", fontsize=10)
-
-        missing_source = "Simulated traces not found" if is_interp else "Interpolated traces not in DB"
-        trace_fig.suptitle(
-            f"Event: {ev_name} | Antenna: {ant_id}  ({source_label})\n[{missing_source}]",
-            fontsize=11
-        )
-
+    ant_list_str = ", ".join(str(aid) for aid in selected_antennas.keys())
+    trace_fig.suptitle(
+        f"Event: {ev_name} | Selected Antennas: [{ant_list_str}]\n"
+        f"(Solid: Interpolated RM, Dashed: Simulated ZHAireS | Right-click map to clear)",
+        fontsize=11
+    )
     trace_fig.tight_layout()
     trace_fig.canvas.draw_idle()
 
@@ -501,19 +462,29 @@ def view_events_interactively(db_path, sim_dir=None):
         ax.grid(True, linestyle="--", alpha=0.6)
         ax.legend(loc='upper left', fontsize=8)
 
-        # Visual indicator marker for selected antenna
-        selected_marker, = ax.plot([], [], marker='o', markersize=14,
+        # Visual indicator marker for selected antennas
+        selected_marker, = ax.plot([], [], marker='o', markersize=14, linestyle='none',
                                    markeredgecolor='magenta', markeredgewidth=2.5,
                                    markerfacecolor='none', zorder=6)
 
         plt.draw()
         print(f"\nShowing event {i+1}/{len(triggered_events)}: {ev_name}")
-        print("  -> Click any antenna to display its traces.")
-        print("  -> Press any key on the map window to advance to the next event.")
+        print("  -> Left-click antennas to add/remove them from the trace plot; right-click to clear.")
+        print("  -> Press any key on either window to advance to the next event.")
 
         # Interactive click handler
         advance_event = False
         trace_key_cid = None
+        selected_antennas = {}
+
+        def _update_selected_markers():
+            if selected_antennas:
+                xs = [v["pos"][0] for v in selected_antennas.values()]
+                ys = [v["pos"][1] for v in selected_antennas.values()]
+                selected_marker.set_data(xs, ys)
+            else:
+                selected_marker.set_data([], [])
+            fig.canvas.draw_idle()
 
         def handle_key(event):
             nonlocal advance_event
@@ -522,6 +493,13 @@ def view_events_interactively(db_path, sim_dir=None):
         def handle_click(event):
             nonlocal trace_fig, trace_key_cid
             if event.inaxes != ax or event.xdata is None or event.ydata is None:
+                return
+
+            if event.button == 3:
+                selected_antennas.clear()
+                _update_selected_markers()
+                if trace_fig is not None and plt.fignum_exists(trace_fig.number):
+                    plot_trace_comparison(trace_fig, ev_name, selected_antennas)
                 return
 
             # Compute pixel distance to all antennas
@@ -533,47 +511,55 @@ def view_events_interactively(db_path, sim_dir=None):
             if dists[min_idx] < 30:  # within 30 screen pixels
                 clicked_id = ant_ids[min_idx]
                 clicked_pos = ant_pos[min_idx]
-                print(f"\n[Clicked] Antenna {clicked_id} at Northing={clicked_pos[0]:.1f}m, Westing={clicked_pos[1]:.1f}m")
+                key_id = str(clicked_id)
 
-                # Highlight selected antenna on the main map
-                selected_marker.set_data([clicked_pos[0]], [clicked_pos[1]])
-                fig.canvas.draw_idle()
+                if key_id in selected_antennas:
+                    del selected_antennas[key_id]
+                    print(f"\n[Deselected] Antenna {clicked_id}")
+                else:
+                    print(f"\n[Selected] Antenna {clicked_id} at Northing={clicked_pos[0]:.1f}m, Westing={clicked_pos[1]:.1f}m")
+                    interp_data = None
+                    rel_pos = (clicked_pos[0] - final_core_n, clicked_pos[1] - final_core_w, clicked_pos[2] - final_core_u)
 
-                # 1. Fetch interpolated trace from SQLite database
-                interp_data = None
-                rel_pos = (clicked_pos[0] - final_core_n, clicked_pos[1] - final_core_w, clicked_pos[2] - final_core_u)
+                    if has_traces_table:
+                        cursor.execute("""
+                            SELECT Time, Ex, Ey, Ez, Rel_N, Rel_W, Rel_U
+                            FROM AntennaTraces
+                            WHERE EventID = ? AND AntennaID = ?
+                        """, (ev_id, key_id))
+                        t_row = cursor.fetchone()
+                        if t_row:
+                            t_int = np.frombuffer(t_row[0], dtype=np.float32)
+                            ex_int = np.frombuffer(t_row[1], dtype=np.float32)
+                            ey_int = np.frombuffer(t_row[2], dtype=np.float32)
+                            ez_int = np.frombuffer(t_row[3], dtype=np.float32)
+                            interp_data = (t_int, ex_int, ey_int, ez_int)
+                            rel_pos = (t_row[4], t_row[5], t_row[6])
+                        else:
+                            print(f"  [Info] No interpolated traces found in database for Antenna {clicked_id}.")
 
-                if has_traces_table:
-                    cursor.execute("""
-                        SELECT Time, Ex, Ey, Ez, Rel_N, Rel_W, Rel_U
-                        FROM AntennaTraces
-                        WHERE EventID = ? AND AntennaID = ?
-                    """, (ev_id, str(clicked_id)))
-                    t_row = cursor.fetchone()
-                    if t_row:
-                        t_int = np.frombuffer(t_row[0], dtype=np.float32)
-                        ex_int = np.frombuffer(t_row[1], dtype=np.float32)
-                        ey_int = np.frombuffer(t_row[2], dtype=np.float32)
-                        ez_int = np.frombuffer(t_row[3], dtype=np.float32)
-                        interp_data = (t_int, ex_int, ey_int, ez_int)
-                        rel_pos = (t_row[4], t_row[5], t_row[6])
-                    else:
-                        print(f"  [Info] No interpolated traces found in database for Antenna {clicked_id}.")
+                    sim_data = None
+                    if sim_dir:
+                        sim_data = load_simulated_trace(sim_dir, ev_name, shower_name, clicked_id)
+                        if sim_data:
+                            print(f"  [Info] Loaded true simulated trace for Antenna {clicked_id} from {sim_dir}.")
+                        else:
+                            print(f"  [Info] No simulated trace found in {sim_dir} for Antenna {clicked_id}.")
 
-                # 2. Fetch simulated trace from ZHAireS library if sim_dir provided
-                sim_data = None
-                if sim_dir:
-                    sim_data = load_simulated_trace(sim_dir, ev_name, shower_name, clicked_id)
-                    if sim_data:
-                        print(f"  [Info] Loaded true simulated trace for Antenna {clicked_id} from {sim_dir}.")
-                    else:
-                        print(f"  [Info] No simulated trace found in {sim_dir} for Antenna {clicked_id}.")
+                    selected_antennas[key_id] = {
+                        "pos": clicked_pos,
+                        "interp": interp_data,
+                        "sim": sim_data,
+                        "rel_pos": rel_pos,
+                    }
 
-                # 3. Open or update trace comparison figure (without raising/stealing focus)
+                _update_selected_markers()
+
+                # Open or update trace comparison figure (without raising/stealing focus)
                 if trace_fig is None or not plt.fignum_exists(trace_fig.number):
                     trace_fig = plt.figure(figsize=(12, 7.5))
                     trace_key_cid = trace_fig.canvas.mpl_connect('key_press_event', handle_key)
-                plot_trace_comparison(trace_fig, ev_name, clicked_id, rel_pos, interp_data, sim_data)
+                plot_trace_comparison(trace_fig, ev_name, selected_antennas)
                 trace_fig.canvas.draw_idle()
 
         cid = fig.canvas.mpl_connect('button_press_event', handle_click)

@@ -71,7 +71,9 @@ def AntennaInterpolator(
     Altitude: float,
     Fluctuations: bool,
     AntennaPositions: np.ndarray,
-) -> np.ndarray:
+    XmaxDistance_km: Optional[float] = None,
+    return_stats: bool = False,
+):
     """
     Compute interpolated radio traces at target antenna positions using
     ``RadioMorphing2`` in memory.
@@ -113,8 +115,11 @@ def AntennaInterpolator(
         "injection": 1e6,
         "altitude": float(Altitude),
         "fluctuations": bool(Fluctuations),
+        "xmax_distance_km": XmaxDistance_km,
     }
-    return run_radiomorphing(rm_library, target_shower, AntennaPositions)
+    return run_radiomorphing(
+        rm_library, target_shower, AntennaPositions, return_stats=return_stats
+    )
 
 
 def ButterFilter(
@@ -157,11 +162,15 @@ def TriggeredAntennas(
     -------
     triggered_ids : list of int
     amplitudes : list of float
+    trigger_times : list of float
+        Time (ns) when ``|E|`` first exceeds ``Threshold`` for each triggered
+        antenna.
     """
     triggered = []
     amplitudes = []
+    trigger_times = []
     for i in range(len(IndividualTraces)):
-        _, ex, ey, ez = IndividualTraces[i]
+        t, ex, ey, ez = IndividualTraces[i]
         if Filter:
             ex = ButterFilter(ex, Lowcut, Highcut, fs)
             ey = ButterFilter(ey, Lowcut, Highcut, fs)
@@ -170,6 +179,8 @@ def TriggeredAntennas(
         module = np.sqrt(ex**2 + ey**2 + ez**2)
         peak = float(np.max(module))
         if peak > Threshold:
+            trig_sample = int(np.argmax(module > Threshold))
             triggered.append(int(AntennaID[i]))
             amplitudes.append(peak)
-    return triggered, amplitudes
+            trigger_times.append(float(t[trig_sample]))
+    return triggered, amplitudes, trigger_times
