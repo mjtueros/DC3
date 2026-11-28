@@ -14,6 +14,11 @@ from typing import Any, Dict, List, Tuple
 import h5py
 import numpy as np
 
+try:
+    from .PlaneSelection import get_plane_center, get_shower_plane_basis
+except ImportError:
+    from PlaneSelection import get_plane_center, get_shower_plane_basis
+
 VALID_TRACE_MODES: Tuple[str, ...] = ("efield", "filtered", "voltage")
 
 TRACE_MODE_SUFFIXES: Dict[str, str] = {
@@ -23,6 +28,90 @@ TRACE_MODE_SUFFIXES: Dict[str, str] = {
 }
 
 _ALL_FFT_SUFFIXES: Tuple[str, ...] = tuple(TRACE_MODE_SUFFIXES.values())
+
+
+def _compute_plane_phi_w(
+    positions: np.ndarray,
+    xmax_pos: np.ndarray,
+    zenith_deg: float,
+    azimuth_deg: float,
+    glevel_m: float,
+    inclination_deg: float,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Compute shower-plane azimuth ``phi`` (deg) and opening angle ``w`` (deg)."""
+    uv = _shower_direction(zenith_deg, azimuth_deg)
+    vec = positions - xmax_pos
+    norms = np.linalg.norm(vec, axis=1, keepdims=True)
+    w = np.rad2deg(np.arccos(np.clip((vec / norms) @ uv, -1.0, 1.0)))
+
+    dp = float(np.mean((positions - xmax_pos) @ uv))
+    center = get_plane_center(dp, xmax_pos, glevel_m, zenith_deg, azimuth_deg)
+    p_inv = np.linalg.inv(get_shower_plane_basis(zenith_deg, azimuth_deg, inclination_deg))
+    pos_sp = (positions - center) @ p_inv.T
+    phi = np.rad2deg(np.arctan2(pos_sp[:, 2], pos_sp[:, 1]))
+    return phi, w
+
+
+def find_starshape_arms(phi: np.ndarray, w: np.ndarray) -> np.ndarray | None:
+    """
+    Identify regular starshape arm azimuths from the innermost ring without
+    hardcoding the number of arms. Returns None if no regular ring is found.
+    """
+    if len(w) < 4:
+        return None
+    r0 = np.where(np.abs(w[: min(32, len(w))] - w[0]) < max(0.05, 0.2 * w[0]))[0]
+    if len(r0) >= 4:
+        phis = np.sort(phi[r0])
+        diffs = np.diff(np.append(phis, phis[0] + 360.0))
+        if np.std(diffs) < 3.0:
+            return phi[r0]
+    return None
+
+
+def count_starshape_antennas(
+    phi: np.ndarray, w: np.ndarray, arms: np.ndarray
+) -> int:
+    """
+    Walk from index 0 and count contiguous starshape antennas lying on ``arms``
+    with non-decreasing opening angle ``w`` (stopping where random antennas start).
+    """
+    n_star = 0
+    max_w = 0.0
+    for i in range(len(phi)):
+        d_arm = np.min(np.abs(((phi[i] - arms + 180.0) % 360.0) - 180.0))
+        if d_arm > 4.0:
+            break
+        # Random antennas are scattered inside the cone, so w drops sharply inward
+        if w[i] < max_w * 0.70:
+            break
+        if w[i] > max_w:
+            max_w = w[i]
+        n_star += 1
+    return n_star
+
+
+def detect_starshape_geometry(
+    positions: np.ndarray,
+    xmax_pos: np.ndarray,
+    zenith_deg: float,
+    azimuth_deg: float,
+    glevel_m: float,
+    inclination_deg: float,
+    known_arms: np.ndarray | None = None,
+) -> Tuple[int, np.ndarray | None]:
+    """
+    Geometrically determine where random antennas start in ``positions``.
+    Returns ``(n_starshape, detected_arms)``.
+    """
+    phi, w = _compute_plane_phi_w(
+        positions, xmax_pos, zenith_deg, azimuth_deg, glevel_m, inclination_deg
+    )
+    arms = find_starshape_arms(phi, w)
+    if arms is None:
+        arms = known_arms
+    if arms is None or len(arms) == 0:
+        return len(positions), None
+    return count_starshape_antennas(phi, w, arms), arms
 
 
 def _shower_direction(zenith_deg: float, azimuth_deg: float) -> np.ndarray:
@@ -48,6 +137,7 @@ def _load_fft_plane(
         rfft_E = np.asarray(f["rfft_E"], dtype=np.complex64)
         freqs = np.asarray(f["freqs"], dtype=np.float64)
         valid_trace = np.asarray(f["valid_trace"], dtype=bool)
+        id_nums = np.asarray(f["id_nums"], dtype=np.int32) if "id_nums" in f else None
 
         attrs = f.attrs
         energy = float(attrs["energy"])
@@ -94,6 +184,7 @@ def _load_fft_plane(
         "rfft_E": rfft_E,
         "freqs": freqs,
         "valid_trace": valid_trace,
+        "id_nums": id_nums,
     }
 
 
@@ -213,8 +304,54 @@ def init_radiomorphing(
         )
 
     # Sort planes by d_sim descending (matching select_plane_ground.select_path)
-    for key in planes:
+    # and determine starshape vs. random antenna boundary and completeness per group.
+    global_arms = None
+    group_data = {}
+    for key in sorted(planes):
         planes[key].sort(key=lambda p: p["d_sim"], reverse=True)
+        group_arms = None
+        phi_w_list = []
+        for p in planes[key]:
+            phi, w = _compute_plane_phi_w(
+                p["positions"],
+                p["xmax_pos"],
+                p["zenith"],
+                p["azimuth"],
+                p["glevel"],
+                p["inclination"],
+            )
+            arms = find_starshape_arms(phi, w)
+            if arms is not None and (group_arms is None or len(arms) > len(group_arms)):
+                group_arms = arms
+            phi_w_list.append((phi, w))
+        if group_arms is not None and (global_arms is None or len(group_arms) > len(global_arms)):
+            global_arms = group_arms
+        group_data[key] = (group_arms, phi_w_list)
+
+    for key, (group_arms, phi_w_list) in group_data.items():
+        arms = group_arms if group_arms is not None else global_arms
+        if arms is None or len(arms) == 0:
+            for p in planes[key]:
+                p["n_arms"] = 0
+                p["is_complete"] = True
+            continue
+        n_arms = len(arms)
+        star_counts = [count_starshape_antennas(phi, w, arms) for phi, w in phi_w_list]
+        mult_stars = [s for s in star_counts if s > 0 and s % n_arms == 0]
+        n_star_full = max(mult_stars) if mult_stars else max(star_counts)
+        for p, s in zip(planes[key], star_counts):
+            id_nums = p.get("id_nums")
+            if id_nums is not None:
+                # Ring antennas are always indexed 0..n_star_full-1; any skipped ID marks an incomplete plane
+                n_star = int(np.sum(id_nums < n_star_full))
+                has_skip = bool(n_star > 1 and np.any(np.diff(id_nums[:n_star]) > 1))
+                p["initial_shape"] = n_star
+                p["n_arms"] = n_arms
+                p["is_complete"] = (n_star == n_star_full) and not has_skip
+            else:
+                p["initial_shape"] = min(s, n_star_full)
+                p["n_arms"] = n_arms
+                p["is_complete"] = (p["initial_shape"] == n_star_full)
 
     sorted_zeniths = np.array(sorted(zeniths_set), dtype=np.float64)
     azimuths_by_zenith = {

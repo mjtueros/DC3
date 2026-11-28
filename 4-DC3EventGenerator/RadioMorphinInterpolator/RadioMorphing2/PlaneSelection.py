@@ -115,6 +115,7 @@ def get_antenna_angles(
     uv = shower_direction(zenith_deg, azimuth_deg)
 
     def _opening_angle(pos: np.ndarray) -> np.ndarray:
+        """Compute opening angle (deg) from Xmax to each antenna relative to shower axis uv."""
         vec = pos - xmax_pos
         norms = np.linalg.norm(vec, axis=1, keepdims=True)
         cos_w = np.clip((vec / norms) @ uv, -1.0, 1.0)
@@ -158,17 +159,20 @@ def select_antennas_for_interpolation(
     phi_des = pos_des_angle[1]
     omega_des = pos_des_angle[2]
 
+    # Wrap azimuth differences into [-180, 180] deg so antennas near +/-180 deg bracket cleanly
     dphi = pos_sims_angles[:, 1] - phi_des
     dphi = np.where(dphi > 180.0, dphi - 360.0, dphi)
     dphi = np.where(dphi < -180.0, dphi + 360.0, dphi)
     domega = pos_sims_angles[:, 2] - omega_des
 
+    # Partition reference antennas into the 4 (dphi, domega) quadrants around the target
     q1 = np.where((dphi >= 0.0) & (domega >= 0.0))[0]
     q2 = np.where((dphi >= 0.0) & (domega <= 0.0))[0]
     q3 = np.where((dphi <= 0.0) & (domega <= 0.0))[0]
     q4 = np.where((dphi <= 0.0) & (domega >= 0.0))[0]
 
     if len(q1) > 0 and len(q2) > 0 and len(q3) > 0 and len(q4) > 0:
+        # Anisotropic metric balances 45 deg arm spacing vs ~0.05 deg ring spacing
         s_phi = 45.0
         s_omega = 0.05
         dist1 = (dphi[q1] / s_phi) ** 2 + (domega[q1] / s_omega) ** 2
@@ -379,7 +383,9 @@ def select_planes_for_target(
                 pos_sims_angles, pos_des_angles[j]
             )
             if s1 == -1 or s2 == -1 or s3 == -1 or s4 == -1:
-                if nant < 176 and i + 1 < len(candidate_planes):
+                # Only cascade unbracketed antennas on incomplete planes;
+                # on complete starshapes, s1 == -1 means outside the cone (omega > omega_max).
+                if not ref_plane.get("is_complete", True) and i + 1 < len(candidate_planes):
                     ant_indices_per_plane[i + 1].append(int(target_idx))
                 continue
 

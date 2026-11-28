@@ -213,6 +213,7 @@ def plot_call_summary(calls, out_dir):
 
 
 def main():
+    """CLI entry point for summarizing and plotting *_RMStats.sqlite."""
     parser = argparse.ArgumentParser(
         description="Analyze RadioMorphing2 statistics from a *_RMStats.sqlite database."
     )

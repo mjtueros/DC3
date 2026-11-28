@@ -696,22 +696,24 @@ def plot_effective_area(
 
 
 def main() -> None:
+    """CLI entry point for trigger efficiency, error map, and effective area plots."""
+    repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     parser = argparse.ArgumentParser(
         description="Analyze 2D spatial core trigger efficiency from TriggeredEvents.sqlite."
     )
     parser.add_argument(
         "--db",
-        default="/home/mjtueros/AntiGravity/DC3/DC3/Benchmark_RM2_v2/DEBUGTriggeredEvents.sqlite",
+        default=os.path.join(repo_root, "Benchmark_RM2_v2", "DEBUGTriggeredEvents.sqlite"),
         help="Path to TriggeredEvents.sqlite database.",
     )
     parser.add_argument(
         "--out-dir",
-        default="/home/mjtueros/AntiGravity/DC3/DC3/Benchmark_RM2_v2/plots",
+        default=os.path.join(repo_root, "Benchmark_RM2_v2", "plots"),
         help="Output directory for plots.",
     )
     parser.add_argument(
         "--antennas-csv",
-        default="/home/mjtueros/AntiGravity/DC3/DC3/4-DC3EventGenerator/GRAND_GP65_RTK_positions_Corrected.csv",
+        default=os.path.join(repo_root, "4-DC3EventGenerator", "GRAND_GP65_RTK_positions_Corrected.csv"),
         help="Path to antenna positions CSV.",
     )
     parser.add_argument(

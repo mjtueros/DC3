@@ -59,7 +59,7 @@ import sys
 
 import numpy as np
 
-sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "DC3Common"))
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "DC3Common"))
 import OutputDatabase
 import Hexagon
 
@@ -182,6 +182,7 @@ def weighted_percentiles(values, weights, percents):
 
 
 def bin_label(edges, i, unit):
+    """Format bin range ``[edges[i], edges[i+1]]`` with units for plot titles."""
     return f"{edges[i]:g}-{edges[i + 1]:g}{unit}"
 
 
@@ -204,6 +205,7 @@ def build_map(data, weights, center, cell, ring, z_edges, e_edges, a_edges):
     trig = data[:, 2] > 0
 
     def count(keys):
+        """Aggregate weighted/unweighted trigger counts and 68.3% Wilson intervals per unique bin key."""
         uniq, inverse = np.unique(keys[inside], axis=0, return_inverse=True)
         inverse = inverse.ravel()
         tested = np.bincount(inverse, minlength=len(uniq))
@@ -217,6 +219,7 @@ def build_map(data, weights, center, cell, ring, z_edges, e_edges, a_edges):
         return uniq, tested, triggered, probability, low, high
 
     def bin_columns(z, e, a):
+        """Return tuple of bin indices and edge bounds for SQLite insertion."""
         return (int(z), int(e), int(a), float(z_edges[z]), float(z_edges[z + 1]), float(e_edges[e]), float(e_edges[e + 1]),
                 float(a_edges[a]), float(a_edges[a + 1]))
 
@@ -234,6 +237,7 @@ def build_map(data, weights, center, cell, ring, z_edges, e_edges, a_edges):
 
 
 def write_map(out_path, map_rows, profile_rows, map_settings):
+    """Write ``MapCells``, ``RadialProfile``, and ``MapSettings`` tables to SQLite."""
     conn = sqlite3.connect(out_path)
     conn.executescript(MAP_TABLES_SQL)
     conn.executemany(f"INSERT INTO MapCells VALUES ({', '.join('?' * 20)})", map_rows)
@@ -287,7 +291,7 @@ def read_antennas(settings, events_db):
     if not os.path.isfile(path):
         return None
     with open(path) as f:
-        rows = list(csv.DictReader(f))
+        rows = list(csv.DictReader(line for line in f if line.strip() and not line.lstrip().startswith("#")))
     try:
         return np.array([[float(r["CS_X_North_m"]), float(r["CS_Y_West_m"])] for r in rows])
     except KeyError:
@@ -295,6 +299,7 @@ def read_antennas(settings, events_db):
 
 
 def make_plots(map_rows, profile_rows, bin_summary, edges, center, cell, hexagons, antennas, plot_dir):
+    """Plot 2D trigger probability maps and 1D hexagonal-radius profiles per azimuth bin."""
     import matplotlib
     if plot_dir:
         matplotlib.use("Agg")
@@ -370,6 +375,7 @@ def make_plots(map_rows, profile_rows, bin_summary, edges, center, cell, hexagon
 
 
 def main():
+    """CLI entry point for building and plotting a TriggerProbabilityMap SQLite database."""
     parser = argparse.ArgumentParser(description="Trigger probability across the array, from the tested cores of an "
                                                  "EventGenerator database.")
     parser.add_argument("events_db", help="database written by SimpleDC3EventGenerator.py")
@@ -405,6 +411,7 @@ def main():
         sys.exit(f"ERROR: '{events_db}' has no tested cores" + (f" of {args.primary} showers." if args.primary else "."))
 
     def edges_or_all(text, name, values):
+        """Parse user bin edges or fall back to a single bin spanning [floor(min), ceil(max)]."""
         if text:
             return parse_edges(text, name)
         lo, hi = math.floor(values.min()), math.ceil(values.max())

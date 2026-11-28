@@ -141,7 +141,7 @@ def TriggeredAntennas(
     Lowcut: float = 30e6,
     Highcut: float = 80e6,
     fs: float = 2e9,
-) -> Tuple[List[int], List[float]]:
+) -> Tuple[List[int], List[float], List[Optional[float]]]:
     """
     Identify antennas whose peak electric-field magnitude exceeds ``Threshold``.
 

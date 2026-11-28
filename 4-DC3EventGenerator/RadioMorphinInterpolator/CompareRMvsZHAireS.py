@@ -11,6 +11,7 @@ Produces three 4-panel figures (Ex, Ey, Ez, and Total |E|):
 import argparse
 import os
 import sqlite3
+import sys
 from typing import Dict, List, Tuple
 
 import matplotlib
@@ -18,6 +19,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from SimpleEventTraceViewer import load_simulated_trace
 
 
@@ -368,22 +370,24 @@ def _plot_event_misclassification(
 
 
 def main() -> None:
+    """CLI entry point for comparing RadioMorphing2 peak fields against ZHAireS."""
+    repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     parser = argparse.ArgumentParser(
         description="Compare RadioMorphing peak E-field amplitudes against ZHAireS simulations."
     )
     parser.add_argument(
         "--db",
-        default="/home/mjtueros/AntiGravity/DC3/DC3/DebugLibraryZHAireS_RM2/DEBUGTriggeredEvents.sqlite",
+        default=os.path.join(repo_root, "DebugLibraryZHAireS_RM2", "DEBUGTriggeredEvents.sqlite"),
         help="Path to TriggeredEvents.sqlite database.",
     )
     parser.add_argument(
         "--sim-dir",
-        default="/home/mjtueros/AntiGravity/DC3/DC3/DebugLibraryZHAireS/DEBUGEventLibrary",
+        default=os.path.join(repo_root, "DebugLibraryZHAireS", "DEBUGEventLibrary"),
         help="Path to ZHAireS DEBUGEventLibrary directory.",
     )
     parser.add_argument(
         "--out-dir",
-        default="/home/mjtueros/AntiGravity/DC3/DC3/DebugLibraryZHAireS_RM2/plots",
+        default=os.path.join(repo_root, "DebugLibraryZHAireS_RM2", "plots"),
         help="Directory to write output comparison plots.",
     )
     parser.add_argument(

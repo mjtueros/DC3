@@ -21,9 +21,9 @@ import h5py
 import numpy as np
 
 try:
-    from .LibraryLoader import TRACE_MODE_SUFFIXES, VALID_TRACE_MODES
+    from .LibraryLoader import TRACE_MODE_SUFFIXES, VALID_TRACE_MODES, detect_starshape_geometry
 except ImportError:
-    from LibraryLoader import TRACE_MODE_SUFFIXES, VALID_TRACE_MODES
+    from LibraryLoader import TRACE_MODE_SUFFIXES, VALID_TRACE_MODES, detect_starshape_geometry
 
 
 _ALL_FFT_SUFFIXES: Tuple[str, ...] = tuple(TRACE_MODE_SUFFIXES.values())
@@ -196,14 +196,17 @@ def precompute_single_file(
 
     # Matches original CorrectPlane check: np.sum(Ex) != 0
     valid_trace = np.sum(efield_all[:, :, 0], axis=1) != 0.0
-    star_limit = 160 if event_name.startswith("Stshp_Stshp") else 176
-    starshape_count = sum(
-        1 for aid in ant_ids if aid.startswith("A") and aid[1:].isdigit() and int(aid[1:]) < star_limit
+    n_star, arms = detect_starshape_geometry(
+        positions, xmax_position, zenith, azimuth, ground_altitude, bfield_incl
     )
-    if 0 < starshape_count < n_ant:
-        initial_shape = starshape_count
+    if arms is not None and len(arms) > 0 and n_star > 0:
+        # Clamp trailing random antenna that landed near an arm to full ring multiple
+        n_arms = len(arms)
+        if n_star > n_arms and n_star % n_arms != 0 and n_star < n_ant:
+            n_star = (n_star // n_arms) * n_arms
+        initial_shape = n_star
     else:
-        initial_shape = star_limit if n_ant >= star_limit else n_ant
+        initial_shape = n_ant
 
     tmp_filepath = fft_filepath + ".tmp"
     try:
@@ -212,6 +215,11 @@ def precompute_single_file(
             out.create_dataset("rfft_E", data=rfft_E)
             out.create_dataset("freqs", data=freqs)
             out.create_dataset("valid_trace", data=valid_trace)
+            if all(aid.startswith("A") and aid[1:].isdigit() for aid in ant_ids):
+                out.create_dataset(
+                    "id_nums",
+                    data=np.array([int(aid[1:]) for aid in ant_ids], dtype=np.int32),
+                )
 
             out.attrs["event_name"] = event_name
             out.attrs["energy"] = energy
@@ -307,6 +315,7 @@ def precompute_library_ffts(
 
 
 def main() -> None:
+    """CLI entry point for offline FFT precomputation across a SelectedPlane library."""
     parser = argparse.ArgumentParser(
         description="Precompute FFT companion HDF5 files for RadioMorphing2."
     )

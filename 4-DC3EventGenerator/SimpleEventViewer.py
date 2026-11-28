@@ -67,11 +67,13 @@ def view_events_interactively(db_path):
     cursor.execute("SELECT Value FROM RunSettings WHERE Name = ?", ("antennas_csv",))
     row = cursor.fetchone()
     antennas_csv = row[0] if row else None
+    if antennas_csv and not os.path.isabs(antennas_csv):
+        antennas_csv = os.path.join(os.path.dirname(os.path.abspath(db_path)), antennas_csv)
 
     print(f"Loading antennas from {antennas_csv}...")
     ant_ids, ant_pos_list = [], []
     with open(antennas_csv, mode="r") as f:
-        reader = csv.DictReader(filter(lambda r: not r.startswith("#"), f))
+        reader = csv.DictReader(line for line in f if line.strip() and not line.lstrip().startswith("#"))
         for row in reader:
             ant_ids.append(row["ID"])
             ant_pos_list.append(
@@ -294,11 +296,6 @@ def view_events_interactively(db_path):
                     zorder=2, label=f"{cone_angle_deg:g}° Cone (U=0)")
             ax.autoscale(True)
 
-        ax.grid(True, linestyle="--", alpha=0.6)
-        ax.legend()                
-                
-                     
-        
         # Format the plot
         ax.set_title(f"Event {i+1}/{len(triggered_events)}: {ev_name}\n"
                      f"({primary}, {energy_EeV:.2f} EeV, Zenith: {zenith:.1f}°) | Triggered: {triggers} of {tries} cores")

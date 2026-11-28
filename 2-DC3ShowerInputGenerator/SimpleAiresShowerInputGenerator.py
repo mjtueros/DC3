@@ -60,6 +60,9 @@ def process_showers(db_path, skeleton_path, output_dir):
 
     print(f"Found {len(showers)} showers in the database. Generating AIRES inputs...")
 
+    # Import the external module for AIRES input generation once before the loop
+    AiresInfo, AiresInp = utils.get_zhairestools_path()
+
     count = 0
     for row in showers:
         shower_name = row["ShowerName"]
@@ -70,9 +73,8 @@ def process_showers(db_path, skeleton_path, output_dir):
         seed = row["RandomSeed"]
         
         out_filename = os.path.join(output_dir, f"{shower_name}.inp")
-
-        # Import the external module for AIRES input generation
-        AiresInfo, AiresInp = utils.get_zhairestools_path()  # Ensure the path is set
+        # Truncate any existing .inp file so CreateAiresInputHeader (which appends) never duplicates headers
+        open(out_filename, "w").close()
         
         # CreateAiresInputHeader is external (ZHAireSPython) and expects Energy in EeV
         energy_eev = energy_gev * 1.0e-9

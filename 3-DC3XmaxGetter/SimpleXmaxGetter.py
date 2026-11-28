@@ -37,9 +37,15 @@ AiresInfo, AiresInp = utils.get_zhairestools_path()
 # ==============================================================================
 
 REQUIRED_COLUMNS = (
+    "ShowerNumber",
+    "ShowerName",
+    "RandomSeed",
+    "ShowerWeight",
     "PrimaryType",
     "Energy_GeV",
     "Zenith_Deg",
+    "Azimuth_Deg",
+    "Model",
 )
 
 # The table of the output database. Its RunSettings table records the settings it was written with, so that it is
@@ -149,7 +155,7 @@ def process_sqlite(input_file, output_file, librarytype, librarydir=".", detecto
 
     for row in rows:
         n_showers += 1
-        energy_GeV = float(row["Energy_GeV"]) if "Energy_GeV" in columns else float(row["Energy_EeV"]) * 1.0e9
+        energy_GeV = float(row["Energy_GeV"])
 
         if(librarytype=="Dummy"):
           
@@ -207,7 +213,6 @@ def process_sqlite(input_file, output_file, librarytype, librarydir=".", detecto
                 n_errors += 1
         else:
             raise ValueError(f"Unknown library type: {librarytype}")
-            sys.exit(1)
             
         # The FluxGenerator's NaturalWeight is copied; older flux databases have none (NULL)
         natural_weight = row["NaturalWeight"] if "NaturalWeight" in columns else None

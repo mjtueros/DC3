@@ -58,6 +58,7 @@ def _phase_interpolate_vectorized(
     phides : np.ndarray
         Interpolated phase array wrapped to ``[-pi, pi)``.
     """
+    # Unwrap shortest-arc phase difference across the +/-pi branch cut before linear interpolation
     diff = phi1 - phi2
     phi = w1 * phi1 + w2 * phi2
     wrap1 = (np.abs(diff) > np.pi) & (phi1 > phi2)

@@ -107,7 +107,7 @@ def plot_xmax_vs_energy(db_path, num_bins=10, plot_path=None):
     for p_type in ["Proton", "Iron", "Mixed"]:
         if p_type in primaries_found or p_type == "Mixed":
             c = colors.get(p_type, 'black')
-            y_param = [get_xmax(e, p_type) for e in E_plot_eV]
+            y_param = [get_xmax(e * 1e-9, p_type) for e in E_plot_eV]
             plt.plot(logE_plot, y_param, '--', color=c, alpha=0.7, 
                      label=f'{p_type} (Theory Param)')
 

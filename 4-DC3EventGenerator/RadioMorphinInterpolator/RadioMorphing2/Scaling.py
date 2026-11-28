@@ -145,10 +145,12 @@ def scale_plane_spectrum(
         ref_plane["distplane"], target_xmax_pos, glevel_target, zen_target, az_target
     )
 
+    # Ratio of Cherenkov angles stretches the angular cone to match target Xmax air density
     cer_ref = get_cerenkov_angle(ref_plane["xmax_pos"], core_ref)
     cer_target = get_cerenkov_angle(target_xmax_pos, core_target)
     k_stretch = cer_ref / cer_target
 
+    # Project reference antennas into (v, vxB, vxvxb) shower-plane coordinates
     p_ref = get_shower_plane_basis(ref_plane["zenith"], ref_plane["azimuth"], inclination)
     p_ref_inv = np.linalg.inv(p_ref)
     pos_sp = (pos_geo_ref - core_ref) @ p_ref_inv.T
@@ -158,6 +160,7 @@ def scale_plane_spectrum(
     norms = np.linalg.norm(vec_ref, axis=1, keepdims=True)
     w_ref = np.rad2deg(np.arccos(np.clip((vec_ref / norms) @ uv_ref, -1.0, 1.0)))
 
+    # Rescale opening angle omega by 1/k_stretch while preserving shower-plane azimuth eta
     w_stretched = w_ref / k_stretch
     eta = np.arctan2(pos_sp[:, 2], pos_sp[:, 1])
     d = ref_plane["distplane"] * np.tan(np.deg2rad(w_stretched))
@@ -166,7 +169,8 @@ def scale_plane_spectrum(
     p_target = get_shower_plane_basis(zen_target, az_target, inclination)
     scaled_positions = pos_sp_stretched @ p_target.T + core_target
 
-    # Combined 3x3 spectral scaling & rotation matrix using BLAS matmul (complex64)
+    # Combined 3x3 spectral scaling & rotation matrix using BLAS matmul (complex64):
+    # v-component scales by kE*kstretch; vxB (geomagnetic) adds kgeo*krho_geo; vxvxb (charge-excess) adds krho_ce
     diag_scales = np.diag(
         [
             k_e * k_stretch,

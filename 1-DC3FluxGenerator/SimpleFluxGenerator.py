@@ -236,6 +236,20 @@ cursor.executemany("""
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """, showers_data)
 
+OutputDatabase.write_run_settings(conn, {
+    "LibraryPrefix": LibraryPrefix,
+    "ModelBins": ",".join(ModelBins),
+    "PrimaryBins": ",".join(PrimaryBins),
+    "mintheta": repr(mintheta),
+    "maxtheta": repr(maxtheta),
+    "minphi": repr(minphi),
+    "maxphi": repr(maxphi),
+    "Emin": repr(Emin),
+    "Emax": repr(Emax),
+    "natural_spectrum": natural_spectrum,
+    "natural_geometry": natural_geometry,
+})
+
 conn.commit()
 conn.close()
 

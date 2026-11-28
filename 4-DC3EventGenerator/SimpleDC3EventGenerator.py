@@ -479,9 +479,9 @@ def main():
             os.environ["MKL_NUM_THREADS"] = "1"
         lib_path = sec.get("PathToRadioMorphing2Library", fallback=None)
         if lib_path:
-            lib_path = os.path.join(config_dir, lib_path) if not os.path.isabs(lib_path) else lib_path
+            lib_path = utils.resolve_ini_path(config_file, lib_path)
         elif RadioMorphingPath:
-            rm_abs = os.path.join(config_dir, RadioMorphingPath) if not os.path.isabs(RadioMorphingPath) else RadioMorphingPath
+            rm_abs = utils.resolve_ini_path(config_file, RadioMorphingPath)
             lib_path = os.path.join(rm_abs, "Simulations", "SelectedPlane")
         trace_mode = sec.get("RadioMorphing2TraceMode", fallback="efield")
         t_init_start = time.perf_counter()
@@ -514,7 +514,11 @@ def main():
         "reuse": str(reuse),
         "dist_min": repr(dist_min),
         "dist_max": repr(dist_max),
+        "Interpolator": Interpolator,
+        "threshold": repr(threshold),
     }
+    if Interpolator == "RadioMorphing2":
+        run_settings["RadioMorphing2TraceMode"] = trace_mode
     if hex_inner > 0.0:
         run_settings["hex_inner"] = repr(hex_inner)
     # An existing output database is only changed if you say so (issue #51): overwrite it, append the events

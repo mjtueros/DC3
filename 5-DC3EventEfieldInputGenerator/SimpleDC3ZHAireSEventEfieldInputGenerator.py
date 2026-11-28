@@ -50,16 +50,17 @@ def validate_against_sry(sry_dir, original_event_name, db_primary, db_energy_GeV
         print(f"  [Mismatch] Energy: DB={db_energy_GeV:.4e} GeV, SRY={sry_energy_GeV:.4e} GeV")
         return False
         
-    if not math.isclose(sry_zen, db_zenith, rel_tol=1e-2):
+    if not math.isclose(sry_zen, db_zenith, rel_tol=1e-2, abs_tol=1e-2):
         print(f"  [Mismatch] Zenith: DB={db_zenith:.2f} deg, SRY={sry_zen:.2f} deg")
         return False
-        
-    if not math.isclose(sry_azim, db_azimuth, rel_tol=1e-2):
+
+    d_az = abs((sry_azim - db_azimuth + 180.0) % 360.0 - 180.0)
+    if d_az > max(1e-2, 1e-2 * abs(db_azimuth)):
         print(f"  [Mismatch] Azimuth: DB={db_azimuth:.2f} deg, SRY={sry_azim:.2f} deg")
         return False
 
-    if not math.isclose(sry_xmax_distance, db_xmax_distance, rel_tol=1e-2):
-        print(f"  [Mismatch] Xmax Distance: DB={db_xmax_distance:.2f} deg, SRY={sry_xmax_distance:.2f} deg")
+    if not math.isclose(sry_xmax_distance, db_xmax_distance, rel_tol=1e-2, abs_tol=1e-2):
+        print(f"  [Mismatch] Xmax Distance: DB={db_xmax_distance:.2f} km, SRY={sry_xmax_distance:.2f} km")
         return False
 
 
