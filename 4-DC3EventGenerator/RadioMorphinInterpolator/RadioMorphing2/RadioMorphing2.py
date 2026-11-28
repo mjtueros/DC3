@@ -102,19 +102,22 @@ def run_radiomorphing(
     antennas = _validate_inputs(rm_library, target_shower, target_antennas)
     n_ant = len(antennas)
 
-    # Determine output trace length from any loaded plane
-    first_plane = next(iter(next(iter(rm_library["planes"].values()))))
-    ntbins = int(first_plane["ntbins"])
-    dt = float(first_plane["dt"])
-
-    traces_out = np.zeros((n_ant, 4, ntbins), dtype=np.float64)
-    plane_usage: Dict[str, int] = {}
-    n_inner_ring = 0
-    max_amplitudes = []
-
     index_all, selected_planes, _, xmax_pos = select_planes_for_target(
         rm_library, antennas, target_shower
     )
+
+    # Determine output trace length from the selected planes (fall back to any loaded plane)
+    ref_for_shape = (
+        selected_planes[0]
+        if selected_planes
+        else next(iter(next(iter(rm_library["planes"].values()))))
+    )
+    out_ntbins = int(ref_for_shape["ntbins"])
+
+    traces_out = np.zeros((n_ant, 4, out_ntbins), dtype=np.float64)
+    plane_usage: Dict[str, int] = {}
+    n_inner_ring = 0
+    max_amplitudes = []
 
     zenith = float(target_shower["zenith"])
     azimuth = float(target_shower["azimuth"])
@@ -172,6 +175,9 @@ def run_radiomorphing(
         target_xmax_dist = float(np.linalg.norm(xmax_pos - np.array([0.0, 0.0, glevel])))
         t0_group = compute_antenna_t0(pos_des, xmax_pos, target_xmax_dist)
 
+        ntbins_ref = int(ref_plane["ntbins"])
+        dt_ref = float(ref_plane["dt"])
+
         for j, ant_idx, s1, s2, s3, s4 in quads:
             trace_xyz = interpolate_spectrum_2d(
                 amp_sims=amp_sub,
@@ -183,19 +189,24 @@ def run_radiomorphing(
                 pos_sims_angles=pos_sims_angles_sub,
                 pos_des_angle=pos_des_angles[j],
                 distanceratio=float(distanceratio[j]),
-                ntbins=ntbins,
+                ntbins=ntbins_ref,
             )
             # Align trace start time with ZHAireS convention (t=0 when core hits ground;
             # reference pulse peak sits ~250 ns into the 1000 ns trace window).
             t_start = t0_group[j] - 250.0
             t_axis = np.linspace(
                 t_start,
-                t_start + (ntbins - 1) * dt,
-                ntbins,
+                t_start + (out_ntbins - 1) * dt_ref,
+                out_ntbins,
                 dtype=np.float64,
             )
             traces_out[ant_idx, 0, :] = t_axis
-            traces_out[ant_idx, 1:, :] = trace_xyz
+            if ntbins_ref == out_ntbins:
+                traces_out[ant_idx, 1:, :] = trace_xyz
+            elif ntbins_ref > out_ntbins:
+                traces_out[ant_idx, 1:, :] = trace_xyz[:, :out_ntbins]
+            else:
+                traces_out[ant_idx, 1:, :ntbins_ref] = trace_xyz
 
             if return_stats:
                 fname = ref_plane["filename"]

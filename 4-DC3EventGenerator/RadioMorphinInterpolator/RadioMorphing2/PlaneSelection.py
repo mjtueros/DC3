@@ -183,15 +183,20 @@ def select_antennas_for_interpolation(
         )
 
     # Inside Ring 0: interpolate along Ring 0 at Phi_des
+    # Guard against stripped planes where Ring 0 was underground and removed:
+    # only treat the innermost antennas as Ring 0 if w_min <= 0.30 deg, and
+    # select by omega proximity rather than assuming the first 8 entries are Ring 0.
     if len(q1) > 0 and len(q4) > 0 and (len(q2) == 0 or len(q3) == 0):
-        ring0_indices = np.arange(min(8, len(pos_sims_angles)))
-        dphi_r0 = dphi[ring0_indices]
-        pos_r0 = ring0_indices[dphi_r0 >= 0.0]
-        neg_r0 = ring0_indices[dphi_r0 <= 0.0]
-        if len(pos_r0) > 0 and len(neg_r0) > 0:
-            sel_pos = int(pos_r0[np.argmin(dphi_r0[pos_r0])])
-            sel_neg = int(neg_r0[np.argmax(dphi_r0[neg_r0])])
-            return sel_pos, sel_pos, sel_neg, sel_neg
+        w_min = float(np.min(pos_sims_angles[:, 2]))
+        if w_min <= 0.30:
+            ring0_indices = np.where(pos_sims_angles[:, 2] <= w_min + 0.05)[0]
+            dphi_r0 = dphi[ring0_indices]
+            pos_r0 = ring0_indices[dphi_r0 >= 0.0]
+            neg_r0 = ring0_indices[dphi_r0 <= 0.0]
+            if len(pos_r0) > 0 and len(neg_r0) > 0:
+                sel_pos = int(pos_r0[np.argmin(dphi[pos_r0])])
+                sel_neg = int(neg_r0[np.argmax(dphi[neg_r0])])
+                return sel_pos, sel_pos, sel_neg, sel_neg
 
     return -1, -1, -1, -1
 
@@ -374,6 +379,8 @@ def select_planes_for_target(
                 pos_sims_angles, pos_des_angles[j]
             )
             if s1 == -1 or s2 == -1 or s3 == -1 or s4 == -1:
+                if nant < 176 and i + 1 < len(candidate_planes):
+                    ant_indices_per_plane[i + 1].append(int(target_idx))
                 continue
 
             if (

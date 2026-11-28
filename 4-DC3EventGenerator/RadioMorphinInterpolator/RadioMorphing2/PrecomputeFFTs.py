@@ -196,7 +196,14 @@ def precompute_single_file(
 
     # Matches original CorrectPlane check: np.sum(Ex) != 0
     valid_trace = np.sum(efield_all[:, :, 0], axis=1) != 0.0
-    initial_shape = 176 if n_ant >= 176 else n_ant
+    star_limit = 160 if event_name.startswith("Stshp_Stshp") else 176
+    starshape_count = sum(
+        1 for aid in ant_ids if aid.startswith("A") and aid[1:].isdigit() and int(aid[1:]) < star_limit
+    )
+    if 0 < starshape_count < n_ant:
+        initial_shape = starshape_count
+    else:
+        initial_shape = star_limit if n_ant >= star_limit else n_ant
 
     tmp_filepath = fft_filepath + ".tmp"
     try:
