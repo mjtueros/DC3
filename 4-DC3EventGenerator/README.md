@@ -61,7 +61,7 @@ FROM TestedCores t JOIN Events e ON e.EventID = t.EventID
 GROUP BY ZenithBin;
 ```
 
-This holds for a library drawn over one hexagon or ring. A library combined from rings (see below) has more cores per km² in some rings than in others: there, weight every core by its ring's `Area_km2 / cores_per_event` (`Rings` table), or use `TriggerProbabilityMap.py`, which does. It also gives the probability per core position (see [Trigger probability maps](#trigger-probability-maps)).
+This holds for a library drawn over one hexagon or ring. A library combined from rings (see below) has more cores per km² in some rings than in others: there, weight every core by its ring's `Area_km2 / cores_per_event` (`Rings` table), or use `EventDatabaseAnalysis/TriggerProbabilityMap.py`, which does. It also gives the probability per core position (see [Trigger probability maps](#trigger-probability-maps)).
 
 ## Rings of the hexagon
 
@@ -88,10 +88,10 @@ A worked example, three rings of the Dummy library combined into one and mapped,
 
 ## Trigger probability maps
 
-`TriggerProbabilityMap.py` gives the trigger probability across the array from the tested cores of a database: per square cell of core position, in bins of zenith, energy and, if asked, azimuth, and against the hexagonal radius of the core (the size of the smallest hexagon of the generator that contains it). From a library folder:
+`EventDatabaseAnalysis/TriggerProbabilityMap.py` gives the trigger probability across the array from the tested cores of a database: per square cell of core position, in bins of zenith, energy and, if asked, azimuth, and against the hexagonal radius of the core (the size of the smallest hexagon of the generator that contains it). From a library folder:
 
 ```bash
-python3 ../4-DC3EventGenerator/TriggerProbabilityMap.py ExampleDummyTriggeredEvents.sqlite --zenith 50,70,80,90 --log-energy 7.5,8.5,9.5 --plots Maps
+python3 ../4-DC3EventGenerator/EventDatabaseAnalysis/TriggerProbabilityMap.py ExampleDummyTriggeredEvents.sqlite --zenith 50,70,80,90 --log-energy 7.5,8.5,9.5 --plots Maps
 ```
 
 - It prints, per bin, the trigger probability and the hexagonal radii that hold 50%, 90% and 99% of the triggering cores, which show where the trigger area ends and where rings could go.

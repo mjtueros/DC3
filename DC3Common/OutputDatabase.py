@@ -104,6 +104,8 @@ def settings_problem(db_path, tables_sql, run_settings, script, defaults=None):
     names = list(run_settings) + [name for name in defaults if name not in run_settings]
     changed = [f"{name} {stored.get(name, defaults.get(name, '(not recorded)'))} instead of {current[name]}"
                for name in names if stored.get(name, defaults.get(name)) != current[name]]
+    extra = [f"{name} {stored[name]} (unexpected)" for name in stored if name not in current]
+    changed.extend(extra)
     if changed:
         return "it was written with other settings (" + "; ".join(changed) + ")"
     return None
