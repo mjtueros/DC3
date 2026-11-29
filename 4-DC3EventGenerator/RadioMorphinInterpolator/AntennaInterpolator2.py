@@ -37,8 +37,8 @@ def InitInterpolator(
     ----------
     LibraryPath : str or None, optional
         Path to the reference library root directory containing ``theta_*``
-        subdirectories (e.g. ``.../RadioMorphing/Simulations/SelectedPlane``).
-        If None, defaults to ``RadioMorphing/Simulations/SelectedPlane``
+        subdirectories (e.g. ``.../RadioMorphing2/SelectedPlane``).
+        If None, defaults to ``RadioMorphing2/SelectedPlane``
         adjacent to this file.
     trace_mode : {"efield", "filtered", "voltage"}, optional
         Which precomputed FFT dataset to load (default ``"efield"``).
@@ -55,9 +55,7 @@ def InitInterpolator(
         )
     if LibraryPath is None:
         here = os.path.dirname(os.path.abspath(__file__))
-        LibraryPath = os.path.join(
-            here, "RadioMorphing", "Simulations", "SelectedPlane"
-        )
+        LibraryPath = os.path.join(here, "RadioMorphing2", "SelectedPlane")
     LibraryPath = os.path.expanduser(LibraryPath)
     return init_radiomorphing(LibraryPath, trace_mode=trace_mode)
 

@@ -30,3 +30,7 @@ env_312/
 
 # Ignore modified database
 *.sqlite
+
+# External RadioMorphing repositories
+/4-DC3EventGenerator/RadioMorphinInterpolator/RadioMorphing/
+/4-DC3EventGenerator/RadioMorphinInterpolator/RadioMorphing2/

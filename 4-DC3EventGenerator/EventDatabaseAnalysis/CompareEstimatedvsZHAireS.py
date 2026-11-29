@@ -1,6 +1,7 @@
 """
-Compare peak electric-field amplitudes between RadioMorphing (SQLite AntennaTraces)
-and ZHAireS reference simulations across all matched events and antennas.
+Compare peak electric-field amplitudes between estimated traces (SQLite AntennaTraces,
+e.g. from RadioMorphing) and ZHAireS reference simulations across all matched events
+and antennas.
 
 Produces three 4-panel figures (Ex, Ey, Ez, and Total |E|):
 1. Peak amplitude vs. core distance (m)

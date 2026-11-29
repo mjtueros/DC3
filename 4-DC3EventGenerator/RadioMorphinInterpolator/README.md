@@ -9,7 +9,7 @@ Cherenkov-cone model.
 
 This directory provides two RadioMorphing backends and their validation/analysis tools:
 
-- **`RadioMorphing2/`** (Recommended): Fast, in-memory Fourier-domain RadioMorphing engine with `fork` multiprocessing support:
+- **`RadioMorphing2/`** (External repository [`mjtueros/RadioMorphing2`](https://github.com/mjtueros/RadioMorphing2), Recommended): Fast, in-memory Fourier-domain RadioMorphing engine with `fork` multiprocessing support and a self-contained `SelectedPlane/` (`*_fft.hdf5`) library:
   - `PrecomputeFFTs.py`: Offline `rfft` precomputation (`*_fft.hdf5` companions) and starshape vs. random antenna indexing (`initial_shape`).
   - `LibraryLoader.py`: Loads precomputed `SelectedPlane/theta_*/*_fft.hdf5` into memory once via `InitInterpolator()`.
   - `PlaneSelection.py`: Selects closest reference zenith/azimuth/plane (`d_sim`) and 4-antenna bracketing quartets (with Ring 0 guard and incomplete-plane cascade).
@@ -17,24 +17,21 @@ This directory provides two RadioMorphing backends and their validation/analysis
   - `Interpolation.py`: 2D angular `(Phi, Omega)` amplitude + circular phase interpolation, $1/R$ distance scaling, and `irfft` back to time domain.
   - `XmaxAndAtmosphere.py`: $X_{\max}$ parameterization (Proton/Iron), Linsley atmosphere, and ZHAireS effective refractive index.
   - `RadioMorphing2.py`: Main `run_radiomorphing()` entry point (with optional `return_stats=True`).
-- **`AntennaInterpolator2.py`**: DC3 wrapper (`InitInterpolator`, `AntennaInterpolator`, `TriggeredAntennas`) for `RadioMorphing2`.
-- **`AntennaInterpolator.py`**: Legacy file-based subprocess wrapper for an external `RadioMorphing` installation.
+- **`AntennaInterpolator2.py`** (DC3): Interface wrapper (`InitInterpolator`, `AntennaInterpolator`, `TriggeredAntennas`) for `RadioMorphing2`.
+- **`AntennaInterpolator.py`** (DC3): Legacy file-based subprocess interface wrapper for an external `RadioMorphing` installation.
 - **Analysis & Validation Tools**:
-  - `CompareRMvsZHAireS.py`: Compares `TriggeredEvents.sqlite` (`AntennaTraces`) against ZHAireS simulations (peak residuals, trigger efficiency, and misclassification vs. threshold).
-  - `AnalyzeRMStats.py`: Summarizes and plots `*_RMStats.sqlite` (`save_RM_stats = True`) — interpolated trace counts, inner-ring exceptions, reference library file usage, and peak amplitude distributions.
-  - `../InternalConsistencyRM2.py`: Evaluates `RadioMorphing2` internal consistency against the extra random antennas (`A160+` / `A176+`) in the reference planes.
+  - `AnalyzeRMStats.py` (DC3): Summarizes and plots `*_RMStats.sqlite` (`save_RM_stats = True`) — interpolated trace counts, inner-ring exceptions, reference library file usage, and peak amplitude distributions.
+  - `../EventDatabaseAnalysis/CompareEstimatedvsZHAireS.py` (DC3): Compares `TriggeredEvents.sqlite` (`AntennaTraces`) against ZHAireS simulations (peak residuals, trigger efficiency, and misclassification vs. threshold).
+  - `../InternalConsistencyRM2.py` (DC3): Evaluates `RadioMorphing2` internal consistency against the extra random antennas (`A160+` / `A176+`) in the reference planes.
 
 ## Prerequisites
 
-> This module requires a separate installation of RadioMorphing.
-> RadioMorphing is **not distributed** with this repository or with DC3.
-
-Before using the RadioMorphing interpolator, users must ensure that:
-
-- RadioMorphing is correctly installed.
-- The RadioMorphing installation can be executed independently.
-- All RadioMorphing dependencies are properly configured.
-- The path to the RadioMorphing installation is correctly specified in the DC3 configuration file.
+- **`RadioMorphing2`** is distributed in its own repository ([`https://github.com/mjtueros/RadioMorphing2`](https://github.com/mjtueros/RadioMorphing2)). Clone it into `4-DC3EventGenerator/RadioMorphinInterpolator/RadioMorphing2`:
+  ```bash
+  git clone https://github.com/mjtueros/RadioMorphing2.git
+  ```
+  It ships with its precomputed `RadioMorphing2/SelectedPlane/theta_*/*_fft.hdf5` library and does **not** require an external `RadioMorphing` installation.
+- **`RadioMorphing` (Legacy)** requires a separate local installation of RadioMorphing (`PathToRadioMorphingInstallation`).
 
 ## Requirements
 
@@ -75,7 +72,8 @@ Enable the RadioMorphing backend in the DC3 configuration file:
 [EventGenerator]
 
 Interpolator = RadioMorphing2
-PathToRadioMorphingInstallation = /path/to/RadioMorphing
+# Optional: defaults to RadioMorphing2/SelectedPlane/
+PathToRadioMorphing2Library = ../4-DC3EventGenerator/RadioMorphinInterpolator/RadioMorphing2/SelectedPlane
 n_workers = 8
 threshold = 110
 save_traces = triggered
@@ -84,17 +82,17 @@ save_RM_stats = True
 
 ### Precomputing FFTs for `RadioMorphing2`
 
-Before running `RadioMorphing2` (or after adding new reference planes to `SelectedPlane/`):
+`RadioMorphing2/SelectedPlane` ships with precomputed `*_fft.hdf5` files and runs without raw `.hdf5` files. When adding new raw `.hdf5` reference planes, precompute their `*_fft.hdf5` companions with:
 
 ```bash
-python3 RadioMorphing2/PrecomputeFFTs.py RadioMorphing/Simulations/SelectedPlane
+python3 RadioMorphing2/PrecomputeFFTs.py RadioMorphing2/SelectedPlane
 ```
 
 ### Analysis Commands
 
 ```bash
-# Compare RadioMorphing2 waveforms/peaks against ZHAireS
-python3 CompareRMvsZHAireS.py --db <TriggeredEvents.sqlite> --sim-dir <EventLibrary> --out-dir <plots_dir>
+# Compare estimated waveforms/peaks in TriggeredEvents.sqlite against ZHAireS
+python3 ../EventDatabaseAnalysis/CompareEstimatedvsZHAireS.py --db <TriggeredEvents.sqlite> --sim-dir <EventLibrary> --out-dir <plots_dir>
 
 # Analyze RadioMorphing2 statistics (requires save_RM_stats = True)
 python3 AnalyzeRMStats.py --stats-db <TriggeredEvents_RMStats.sqlite> --threshold 110
