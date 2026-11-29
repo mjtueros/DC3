@@ -36,8 +36,8 @@ The generated files are named `{EventName}.inp` and are structured as follows:
 ... [Aires Header Variables (Energy, Zenith, Seed, etc)] ...
 ... [AddAntenna List (Relative to core)] ...
 ####################################################################################
-# Expected amplitude at each antenna, from the EventGenerator (its mock model,     #
-# arbitrary units), for reference: AntennaID Amplitude                             #
+# Expected amplitude at each antenna, from the EventGenerator (RM2, uV/m),
+# for reference: AntennaID Amplitude
 # 14 1.420053e-03
 # 29 1.371383e-03
 ####################################################################################
