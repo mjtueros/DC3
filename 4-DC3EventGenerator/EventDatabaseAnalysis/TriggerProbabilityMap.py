@@ -340,7 +340,7 @@ def make_plots(map_rows, profile_rows, bin_summary, edges, center, cell, hexagon
                     ax.set_ylabel("Westing (km)")
         fig.colorbar(mesh, ax=axes, label="Trigger probability", shrink=0.8)
         fig.suptitle(f"Trigger probability, azimuth {bin_label(a_edges, a, ' deg')}, {cell:g} m cells")
-        files.append((fig, f"TriggerMap_azimuth{a}.png"))
+        files.append((fig, f"TP-TriggerMap_azimuth{a}.png"))
 
         fig, ax = plt.subplots(figsize=(8, 5))
         for z in range(nz):
@@ -362,7 +362,7 @@ def make_plots(map_rows, profile_rows, bin_summary, edges, center, cell, hexagon
         ax.set_title(f"Trigger probability against the hexagonal radius, azimuth {bin_label(a_edges, a, ' deg')}")
         ax.grid(True, linestyle="--", alpha=0.5)
         ax.legend(fontsize=7)
-        files.append((fig, f"TriggerProfile_azimuth{a}.png"))
+        files.append((fig, f"TP-TriggerProfile_azimuth{a}.png"))
     if plot_dir:
         os.makedirs(plot_dir, exist_ok=True)
         for fig, name in files:
@@ -484,9 +484,10 @@ def main():
     print(f"\nWrote {len(map_rows)} map cells and {len(profile_rows)} radial bins to '{out_db}'.")
 
     if not args.no_plots:
+        plot_dir = args.plots or os.path.join(os.path.dirname(os.path.abspath(events_db)), "figures")
         antennas = read_antennas(settings, events_db)
         make_plots(map_rows, profile_rows, bin_summary, (z_edges, e_edges, a_edges), center, args.cell, hexagons, antennas,
-                   args.plots)
+                   plot_dir)
 
 
 if __name__ == "__main__":

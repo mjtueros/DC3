@@ -88,27 +88,31 @@ def uncertainty_std_gumbel(popt, pcov):
     return np.sqrt(var_std)
 
 
-def visualize_cores(ant_pos, cone_angle, plot_all_cores, plot_triggered_cores):
-    """Visualizes antenna positions and core distributions for a given cone angle.
+def _finish_figure(fig_or_plt, out_path, show):
+    """Save figure to out_path and either display it or close it."""
+    fig_or_plt.savefig(out_path, dpi=150)
+    if show:
+        plt.show()
+    else:
+        plt.close()
 
-    Args:
-        ant_pos: Array of antenna coordinates (Easting, Northing) in meters.
-        cone_angle: Angle (degrees) used for core testing.
-        plot_all_cores: List of all tested core positions.
-        plot_triggered_cores: List of cores that triggered the array.
 
-    Saves a scatter plot (ExampleCores.pdf) in ./figures/4-DC3EventGenerator/
-    showing antennas, tested cores (gray), and triggered cores (red).
-    """
-    path_figures = Path("./figures/4-DC3EventGenerator/")
+def visualize_cores(
+    ant_pos,
+    cone_angle,
+    plot_all_cores,
+    plot_triggered_cores,
+    figures_dir=None,
+    show=False,
+    filename_prefix="4-",
+):
+    """Visualizes antenna positions and core distributions for a given cone angle."""
+    path_figures = Path(figures_dir) if figures_dir else Path("./figures/4-DC3EventGenerator/")
     path_figures.mkdir(parents=True, exist_ok=True)
     plot_all, plot_trig = np.array(plot_all_cores), np.array(plot_triggered_cores)
 
     # --- FIGURE 1: Core Map ---
     plt.figure(figsize=(10, 8))
-    plt.scatter(
-        ant_pos[:, 0], ant_pos[:, 1], c="black", marker="^", label="Antennas", alpha=1
-    )
     if len(plot_all) > 0:
         plt.scatter(
             plot_all[:, 0],
@@ -116,23 +120,55 @@ def visualize_cores(ant_pos, cone_angle, plot_all_cores, plot_triggered_cores):
             c="gray",
             s=5,
             alpha=0.3,
+            zorder=1,
             label="Tested Cores",
         )
     if len(plot_trig) > 0:
         plt.scatter(
-            plot_trig[:, 0], plot_trig[:, 1], c="red", s=20, label="Triggered Cores"
+            plot_trig[:, 0],
+            plot_trig[:, 1],
+            c="red",
+            s=20,
+            zorder=2,
+            label="Triggered Cores",
         )
 
-    plt.xlabel("Easting (m)")
-    plt.ylabel("Northing (m)")
+    hex_angles = np.deg2rad([0.0, 60.0, 120.0, 180.0, 240.0, 300.0, 0.0])
+    for idx, r_km in enumerate((2.5, 5.0, 7.5, 10.0)):
+        r_m = r_km * 1000.0
+        plt.plot(
+            r_m * np.cos(hex_angles),
+            r_m * np.sin(hex_angles),
+            color="black",
+            linestyle="--",
+            linewidth=1.2,
+            zorder=4,
+            label="Hexagons (2.5, 5, 7.5, 10 km)" if idx == 0 else None,
+        )
+
+    plt.scatter(
+        ant_pos[:, 0],
+        ant_pos[:, 1],
+        c="black",
+        edgecolors="white",
+        linewidths=0.6,
+        s=55,
+        marker="^",
+        label="Antennas",
+        alpha=1.0,
+        zorder=5,
+    )
+
+    plt.xlabel("Northing (m)")
+    plt.ylabel("Westing (m)")
     plt.title(
-        f"Dry Run (Cone: {cone_angle}°): {len(plot_trig)} Triggers / {len(plot_all)} Drops"
+        f"Core Drops (Cone: {cone_angle}°): {len(plot_trig)} Triggers / {len(plot_all)} Drops"
     )
     plt.legend()
     plt.axis("equal")
     plt.grid(True, linestyle="--", alpha=0.6)
     plt.tight_layout()
-    plt.savefig(path_figures / "ExampleCores.pdf")
+    _finish_figure(plt, path_figures / f"{filename_prefix}ExampleCores.png", show)
 
 
 def visualize_distributions(
@@ -146,25 +182,12 @@ def visualize_distributions(
     out_egy,
     out_xmax,
     out_wgt,
+    figures_dir=None,
+    show=False,
+    filename_prefix="4-",
 ):
-    """Plots distributions (zenith, azimuth, energy, Xmax) for input vs. output events.
-
-    Args:
-        cone_angle: Angle (degrees) used for core testing.
-        min_trigger: Minimum number of antennas required to trigger.
-        in_zen: Input zenith angles (degrees).
-        out_zen: Output zenith angles (degrees).
-        in_az: Input azimuth angles (degrees).
-        out_az: Output azimuth angles (degrees).
-        in_egy: Input energies (EeV).
-        out_egy: Output energies (EeV).
-        out_xmax: Output Xmax values (g/cm²).
-        out_wgt: Output weights for weighted histograms.
-
-    Saves four PDF plots (Zenith/Azimuth/Energy/Xmax) in ./figures/4-DC3EventGenerator/
-    comparing input (black) and output (red/blue) distributions, both unweighted and weighted.
-    """
-    path_figures = Path("./figures/4-DC3EventGenerator/")
+    """Plots distributions (zenith, azimuth, energy, Xmax) for input vs. output events."""
+    path_figures = Path(figures_dir) if figures_dir else Path("./figures/4-DC3EventGenerator/")
     path_figures.mkdir(parents=True, exist_ok=True)
 
     # Zenith Plot
@@ -200,7 +223,7 @@ def visualize_distributions(
     ax.set_ylabel("Counts")
     ax.legend()
     plt.tight_layout()
-    plt.savefig(path_figures / "ExampleZenithDistribution.pdf")
+    _finish_figure(plt, path_figures / f"{filename_prefix}ExampleZenithDistribution.png", show)
 
     # Azimuth Plot
     fig, ax = plt.subplots(1, 1, figsize=(10, 8))
@@ -235,7 +258,7 @@ def visualize_distributions(
     ax.set_ylabel("Counts")
     ax.legend()
     plt.tight_layout()
-    plt.savefig(path_figures / "ExampleAzimuthDistribution.pdf")
+    _finish_figure(plt, path_figures / f"{filename_prefix}ExampleAzimuthDistribution.png", show)
 
     # Energy Plot
     fig, ax = plt.subplots(1, 1, figsize=(10, 8))
@@ -272,7 +295,7 @@ def visualize_distributions(
     ax.set_ylabel("Counts")
     ax.legend()
     plt.tight_layout()
-    plt.savefig(path_figures / "ExampleEnergyDistribution.pdf")
+    _finish_figure(plt, path_figures / f"{filename_prefix}ExampleEnergyDistribution.png", show)
 
     fig, ax = plt.subplots(1, 1, figsize=(10, 8))
     fig.suptitle(
@@ -298,29 +321,26 @@ def visualize_distributions(
     ax.set_ylabel("Counts")
     ax.legend()
     plt.tight_layout()
-    plt.savefig(path_figures / "ExampleXmaxDistribution.pdf")
+    _finish_figure(plt, path_figures / f"{filename_prefix}ExampleXmaxDistribution.png", show)
 
 
 def visualize_xmax(
-    cone_angle, min_trigger, out_zen, out_az, out_egy, out_xmax, out_wgt, out_primary
+    cone_angle,
+    min_trigger,
+    out_zen,
+    out_az,
+    out_egy,
+    out_xmax,
+    out_wgt,
+    out_primary,
+    figures_dir=None,
+    show=False,
+    filename_prefix="4-",
 ):
-    """Plots Xmax distributions and relative differences for proton and iron primaries across energy bins.
-
-    Args:
-        cone_angle: Angle (degrees) used for core testing.
-        min_trigger: Minimum number of antennas required to trigger.
-        out_zen: Output zenith angles (degrees).
-        out_az: Output azimuth angles (degrees).
-        out_egy: Output energies (EeV).
-        out_xmax: Output Xmax values (g/cm²).
-        out_wgt: Output weights for weighted histograms.
-        out_primary: Primary particle types ("Proton" or "Iron").
-
-    Saves two sets of PDF plots in ./figures/4-DC3EventGenerator/xmax/:
-    - Xmax distributions (unweighted and weighted) per energy bin.
-    - Relative differences between unweighted and weighted Xmax counts.
-    """
-    path_figures = Path("./figures/4-DC3EventGenerator/xmax")
+    """Plots Xmax distributions and relative differences for proton and iron primaries across energy bins."""
+    if len(out_egy) == 0:
+        return
+    path_figures = Path(figures_dir) if figures_dir else Path("./figures/4-DC3EventGenerator/xmax")
     path_figures.mkdir(parents=True, exist_ok=True)
 
     # Use arrays instead of lists
@@ -391,7 +411,7 @@ def visualize_xmax(
         plt.xlim((480, 1200))
         ax.legend()
         plt.tight_layout()
-        plt.savefig(path_figures / f"Xmax_{E_hist[1][i]:.1f}.pdf")
+        _finish_figure(plt, path_figures / f"{filename_prefix}Xmax_{E_hist[1][i]:.1f}.png", show)
 
         fig, ax = plt.subplots(1, 1)
         fig.subplots_adjust(left=0.13, bottom=0.2, right=0.95, top=0.9)
@@ -431,33 +451,25 @@ def visualize_xmax(
         plt.xlim((480, 1200))
         plt.ylim((0, 1))
         ax.legend()
-        plt.savefig(path_figures / f"Xmax_drel_{E_hist[1][i]:.1f}.pdf")
         plt.tight_layout()
+        _finish_figure(plt, path_figures / f"{filename_prefix}Xmax_drel_{E_hist[1][i]:.1f}.png", show)
 
 
 def visualize_xmaxfits(
-    cone_angle, min_trigger, out_egy, out_xmax, out_wgt, out_primary
+    cone_angle,
+    min_trigger,
+    out_egy,
+    out_xmax,
+    out_wgt,
+    out_primary,
+    figures_dir=None,
+    show=False,
+    filename_prefix="4-",
 ):
-    """Fit Generalized Gumbel distributions to Xmax data and compares with hadronic models.
-
-    Args:
-        cone_angle: Angle (degrees) used for core testing.
-        min_trigger: Minimum number of antennas required to trigger.
-        out_egy: Output energies (EeV).
-        out_xmax: Output Xmax values (g/cm²).
-        out_wgt: Output weights for weighted histograms.
-        out_primary: Primary particle types ("Proton" or "Iron").
-
-    For each energy bin:
-    - Fits a Generalized Gumbel distribution to proton and iron Xmax histograms.
-    - Saves fitted PDF plots (Xmax_fit_*.pdf) in ./figures/4-DC3EventGenerator/xmax/.
-
-    Additionally:
-    - Plots mean Xmax vs. energy with comparisons to Sibyll 2.3d and QGSJet-II.04 models.
-    - Plots sigma Xmax vs. energy with the same model comparisons.
-    - Saves comparison plots (Xmax_mean_wgt_comp.pdf, Xmax_sigma_wgt_comp.pdf).
-    """
-    path_figures = Path("./figures/4-DC3EventGenerator/xmax")
+    """Fit Generalized Gumbel distributions to Xmax data and compares with hadronic models."""
+    if len(out_egy) == 0:
+        return
+    path_figures = Path(figures_dir) if figures_dir else Path("./figures/4-DC3EventGenerator/xmax")
     path_figures.mkdir(parents=True, exist_ok=True)
     SCRIPT_DIR = Path(__file__).resolve().parent
     path_data = SCRIPT_DIR / "figures" / "xmax_data" 
@@ -616,7 +628,7 @@ def visualize_xmaxfits(
         plt.legend()
         plt.xlim((480, 1200))
         plt.tight_layout()
-        plt.savefig(path_figures / f"Xmax_fit_{E_hist[1][i]:.1f}.pdf")
+        _finish_figure(plt, path_figures / f"{filename_prefix}Xmax_fit_{E_hist[1][i]:.1f}.png", show)
         # plt.savefig(path_figures / f"Xmax_fit_wgt_{E_hist[1][i]:.1f}.pdf")
 
     # Mean Xmax as a function of energy
@@ -688,7 +700,7 @@ def visualize_xmaxfits(
     plt.legend()
     plt.tight_layout()
     # plt.savefig(path_figures / "Xmax_mean_comp.pdf")
-    plt.savefig(path_figures / "Xmax_mean_wgt_comp.pdf")
+    _finish_figure(plt, path_figures / f"{filename_prefix}Xmax_mean_wgt_comp.png", show)
 
     # Sigma Xmax as a function of energy
 
@@ -763,4 +775,4 @@ def visualize_xmaxfits(
     plt.legend()
     plt.tight_layout()
     # plt.savefig(path_figures / "Xmax_sigma_comp.pdf")
-    plt.savefig(path_figures / "Xmax_sigma_wgt_comp.pdf")
+    _finish_figure(plt, path_figures / f"{filename_prefix}Xmax_sigma_wgt_comp.png", show)

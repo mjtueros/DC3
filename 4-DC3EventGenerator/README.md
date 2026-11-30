@@ -88,7 +88,7 @@ A worked example, three rings of the Dummy library combined into one and mapped,
 
 ## Trigger probability maps
 
-`EventDatabaseAnalysis/TriggerProbabilityMap.py` gives the trigger probability across the array from the tested cores of a database: per square cell of core position, in bins of zenith, energy and, if asked, azimuth, and against the hexagonal radius of the core (the size of the smallest hexagon of the generator that contains it). From a library folder:
+`EventDatabaseAnalysis/TriggerProbabilityMap.py` gives the trigger probability across the array from the tested cores of a database: per square cell of core position, in bins of zenith, energy and, if asked, azimuth, and against the hexagonal radius of the core (the size of the smallest hexagon of the generator that contains it). When `--plots` is omitted, it saves `TP-*.png` plots in the `figures/` subdirectory next to the events database. From a library folder:
 
 ```bash
 python3 ../4-DC3EventGenerator/EventDatabaseAnalysis/TriggerProbabilityMap.py ExampleDummyTriggeredEvents.sqlite --zenith 50,70,80,90 --log-energy 7.5,8.5,9.5 --plots Maps

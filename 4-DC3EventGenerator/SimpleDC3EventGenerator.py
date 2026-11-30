@@ -414,7 +414,7 @@ def main():
     dist_min = sec.getfloat("dist_min", fallback=0.0)
     dist_max = sec.getfloat("dist_max", fallback=1000.0)
     
-    dry_run = sec.getboolean("dry_run", fallback=False)
+    show_plots = sec.getboolean("show_plots", fallback=False)
     EventSeed = sec.getint("EventSeed", fallback=np.random.randint(0, 2**31))
     np.random.seed(EventSeed)
 
@@ -463,7 +463,7 @@ def main():
     print(f"Cores per Event: {cores_per_event}")
     print(f"Reuse Factor:    {reuse}")
     print(f"Distance Range:  [{dist_min}, {dist_max}] km")
-    print(f"Dry Run:         {dry_run}")
+    print(f"Show Plots:      {show_plots}")
     if Interpolator in ("RadioMorphing", "RadioMorphing2"):
         print(f"Interpolator:    {Interpolator} (Threshold: {threshold} uV/m, Save Traces: {save_traces}, Workers: {n_workers})")
     else:
@@ -522,9 +522,9 @@ def main():
     if hex_inner > 0.0:
         run_settings["hex_inner"] = repr(hex_inner)
     # An existing output database is only changed if you say so (issue #51): overwrite it, append the events
-    # that are not in it yet, or exit. A dry run writes no database, so it does not ask.
+    # that are not in it yet, or exit.
     existing_events, appending, overwrite = set(), False, False
-    if not dry_run and os.path.exists(out_db):
+    if os.path.exists(out_db):
         if OutputDatabase.ask_about_existing_output(out_db, append_problem(out_db, run_settings, showers_db)) == "append":
             appending = True
             conn_old = OutputDatabase.open_read_only(out_db)
@@ -566,12 +566,11 @@ def main():
         print(f"Started {n_workers} forked RadioMorphing2 worker processes.")
 
     # 2. INIT DATABASE
-    if not dry_run:
-        # You chose to overwrite it: the old database is deleted only now, just before the new one is written
-        if overwrite:
-            OutputDatabase.delete_old_output(out_db)
-        conn = init_database(out_db, run_settings)
-        cursor = conn.cursor()
+    # You chose to overwrite it: the old database is deleted only now, just before the new one is written
+    if overwrite:
+        OutputDatabase.delete_old_output(out_db)
+    conn = init_database(out_db, run_settings)
+    cursor = conn.cursor()
 
     rm_stats_conn = None
     if save_RM_stats and Interpolator == "RadioMorphing2":
@@ -653,12 +652,11 @@ def main():
             first_trigger = None
             first_traces = None
             
-            # Dry run stats (Input)
-            if dry_run:
-                in_zen.append(zenith)
-                in_az.append(azimuth)
-                in_egy.append(energy_GeV)
-                in_wgt.append(original_weight)
+            # Collect stats for Step 4 plots
+            in_zen.append(zenith)
+            in_az.append(azimuth)
+            in_egy.append(energy_GeV)
+            in_wgt.append(original_weight)
             
             # Pre-draw all core positions deterministically so serial and parallel runs match
             core_tries = [
@@ -804,20 +802,19 @@ def main():
                 natural_count += 1
                 natural_rate_total += natural_rate
 
-            # If dry run, save data for plots
-            if dry_run:
-                plot_all_cores.extend(c for c, _ in tested_cores)
-                if triggered:
-                    plot_triggered_cores.append(core_pos)
-                    out_primary.append(primary)
-                    out_zen.append(zenith)
-                    out_az.append(azimuth)
-                    out_egy.append(energy_GeV)
-                    out_wgt.append(new_weight)
-                    out_xmax.append(xmax_g_cm2)
+            # Save data for Step 4 plots
+            plot_all_cores.extend(c for c, _ in tested_cores)
+            if triggered:
+                plot_triggered_cores.append(core_pos)
+                out_primary.append(primary)
+                out_zen.append(zenith)
+                out_az.append(azimuth)
+                out_egy.append(energy_GeV)
+                out_wgt.append(new_weight)
+                out_xmax.append(xmax_g_cm2)
 
             # Save to Database
-            if not dry_run:
+            if True:
 
                 
                 cursor.execute("""
@@ -927,37 +924,59 @@ def main():
         print(summary + ".")
 
     # 4. WRAP UP & PLOTTING
-    if dry_run:
-        print("\nDry Run Complete. Generating plots...")
-        visualize_cores(ant_pos, cone_angle, plot_all_cores, plot_triggered_cores)
-        visualize_distributions(
-            cone_angle,
-            min_trigger,
-            in_zen,
-            out_zen,
-            in_az,
-            out_az,
-            in_egy,
-            out_egy,
-            out_xmax,
-            out_wgt,
-        )
-        visualize_xmax(
-            cone_angle,
-            min_trigger,
-            out_zen,
-            out_az,
-            out_egy,
-            out_xmax,
-            out_wgt,
-            out_primary,
-        )
-        visualize_xmaxfits(
-            cone_angle, min_trigger, out_egy, out_xmax, out_wgt, out_primary
-        )
-    else:
-        conn.close()
-        print(f"\nSimulation complete. Saved to {out_db}")
+    conn.close()
+    print(f"\nSimulation complete. Saved to {out_db}")
+
+    figures_dir = os.path.join(os.path.dirname(os.path.abspath(out_db)), "figures")
+    print(f"Generating Step 4 plots in {figures_dir}...")
+    visualize_cores(
+        ant_pos,
+        cone_angle,
+        plot_all_cores,
+        plot_triggered_cores,
+        figures_dir=figures_dir,
+        show=show_plots,
+        filename_prefix="4-",
+    )
+    visualize_distributions(
+        cone_angle,
+        min_trigger,
+        in_zen,
+        out_zen,
+        in_az,
+        out_az,
+        in_egy,
+        out_egy,
+        out_xmax,
+        out_wgt,
+        figures_dir=figures_dir,
+        show=show_plots,
+        filename_prefix="4-",
+    )
+    visualize_xmax(
+        cone_angle,
+        min_trigger,
+        out_zen,
+        out_az,
+        out_egy,
+        out_xmax,
+        out_wgt,
+        out_primary,
+        figures_dir=figures_dir,
+        show=show_plots,
+        filename_prefix="4-",
+    )
+    visualize_xmaxfits(
+        cone_angle,
+        min_trigger,
+        out_egy,
+        out_xmax,
+        out_wgt,
+        out_primary,
+        figures_dir=figures_dir,
+        show=show_plots,
+        filename_prefix="4-",
+    )
 
 if __name__ == "__main__":
     main()
