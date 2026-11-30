@@ -50,16 +50,17 @@ def validate_against_sry(sry_dir, original_event_name, db_primary, db_energy_GeV
         print(f"  [Mismatch] Energy: DB={db_energy_GeV:.4e} GeV, SRY={sry_energy_GeV:.4e} GeV")
         return False
         
-    if not math.isclose(sry_zen, db_zenith, rel_tol=1e-2):
+    if not math.isclose(sry_zen, db_zenith, rel_tol=1e-2, abs_tol=1e-2):
         print(f"  [Mismatch] Zenith: DB={db_zenith:.2f} deg, SRY={sry_zen:.2f} deg")
         return False
-        
-    if not math.isclose(sry_azim, db_azimuth, rel_tol=1e-2):
+
+    d_az = abs((sry_azim - db_azimuth + 180.0) % 360.0 - 180.0)
+    if d_az > max(1e-2, 1e-2 * abs(db_azimuth)):
         print(f"  [Mismatch] Azimuth: DB={db_azimuth:.2f} deg, SRY={sry_azim:.2f} deg")
         return False
 
-    if not math.isclose(sry_xmax_distance, db_xmax_distance, rel_tol=1e-2):
-        print(f"  [Mismatch] Xmax Distance: DB={db_xmax_distance:.2f} deg, SRY={sry_xmax_distance:.2f} deg")
+    if not math.isclose(sry_xmax_distance, db_xmax_distance, rel_tol=1e-2, abs_tol=1e-2):
+        print(f"  [Mismatch] Xmax Distance: DB={db_xmax_distance:.2f} km, SRY={sry_xmax_distance:.2f} km")
         return False
 
 
@@ -69,6 +70,32 @@ def validate_against_sry(sry_dir, original_event_name, db_primary, db_energy_GeV
 # ==============================================================================
 # MAIN EXECUTION
 # ==============================================================================
+def _get_amplitude_legend(cursor, config):
+    """Return a short '(method, units)' label describing how Amplitude was estimated."""
+    settings = {}
+    try:
+        rows = cursor.execute("SELECT Key, Value FROM RunSettings").fetchall()
+        settings = {k: v for k, v in rows}
+    except sqlite3.OperationalError:
+        pass
+
+    interp = settings.get("Interpolator")
+    if not interp and "EventGenerator" in config:
+        interp = config["EventGenerator"].get("Interpolator", fallback="").strip()
+
+    if interp == "RadioMorphing2":
+        trace_mode = settings.get("RadioMorphing2TraceMode", "efield")
+        units = "uV" if trace_mode == "voltage" else "uV/m"
+        return f"RM2, {units}"
+    if interp == "RadioMorphing":
+        return "RM1, uV/m"
+    if interp == "select_cone":
+        return "select_cone mock model, arbitrary units"
+    if interp:
+        return f"{interp}, arbitrary units"
+    return "EventGenerator, arbitrary units"
+
+
 def main():
     config_file, config = utils.parse_config_argv(sys.argv)
 
@@ -132,6 +159,7 @@ def main():
     print(f"Connecting to database: {db_file}")
     conn = sqlite3.connect(db_file)
     cursor = conn.cursor()
+    amp_legend = _get_amplitude_legend(cursor, config)
 
     # Query all events that triggered
 
@@ -200,8 +228,8 @@ def main():
             # reference (issue #53). The lines are in the order of the AddAntenna lines above.
             with open(out_inp_path, "a") as f:
                 f.write("####################################################################################\n")
-                f.write("# Expected amplitude at each antenna, from the EventGenerator (its mock model,     #\n")
-                f.write("# arbitrary units), for reference: AntennaID Amplitude                             #\n")
+                f.write(f"# Expected amplitude at each antenna, from the EventGenerator ({amp_legend}),\n")
+                f.write("# for reference: AntennaID Amplitude\n")
                 for ant_id, _, _, _, amplitude in antennas:
                     f.write(f"# {ant_id} {amplitude:.6e}\n")
                 f.write("####################################################################################\n\n")

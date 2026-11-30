@@ -2,9 +2,9 @@
 # ZHAireS Input File generated from SQLite Trigger Database
 # ShowerName        : DeBug_Sib_Proton_0.282_72.2_95.54_1
 # EventName         : DeBug_Sib_Proton_0.282_72.2_95.54_1_r1
-# EventWeight       : 1.150000e-01
-# CorePosition_NWU  : -188.98 2854.57 0.00
-# XmaxPosition_NWU  : -3136.56 33243.98 9791.01
+# EventWeight       : 2.000000e-01
+# CorePosition_NWU  : 1166.01 -2196.30 0.00
+# XmaxPosition_NWU  : -1781.57 28193.11 9791.01
 # XmaxDistance_km   : 32.06
 ################################################################################
 
@@ -22,21 +22,13 @@ RandomSeed 0.458606709
 ####################################################################################
 # Antenna List created with CreateAntennaListInp v0.1                              #
 ####################################################################################
-AddAntenna 5      160.28    -2300.53       -0.11
-AddAntenna 7     -341.22    -2016.85        8.18
-AddAntenna 11      152.86    -1723.07        4.18
-AddAntenna 13      663.16    -2579.77       -9.71
-AddAntenna 15     -350.11    -1437.49       13.74
-AddAntenna 19      658.00    -2007.69       -3.57
-AddAntenna 23      651.62    -1427.97        0.88
-AddAntenna 31      146.31    -1144.77        9.82
-AddAntenna 37     -353.08     -857.60       17.99
-AddAntenna 43      632.88     -850.83        4.43
-AddAntenna 47      141.43     -563.91       12.30
-AddAntenna 81      140.07       13.24       14.84
-AddAntenna 93     -374.42      874.19       27.13
-AddAntenna 105      625.78      884.24       14.08
-AddAntenna 119      113.43     1743.05       25.11
+AddAntenna 18     -682.03     1892.58      -13.76
+AddAntenna 22     -674.18     1313.47      -13.56
+AddAntenna 26     -188.37     2186.45      -17.39
+AddAntenna 34     -179.89     1608.51      -21.68
+AddAntenna 42     -669.61      736.61      -14.35
+AddAntenna 50      315.20     1903.03      -25.16
+AddAntenna 54     -172.89     1032.46      -21.36
 ####################################################################################
 FresnelTime On
 ZHAireS On
@@ -45,23 +37,15 @@ ZHAireS On
 ####################################################################################
 
 ####################################################################################
-# Expected amplitude at each antenna, from the EventGenerator (its mock model,     #
-# arbitrary units), for reference: AntennaID Amplitude                             #
-# 5 8.514209e-04
-# 7 8.672331e-04
-# 11 8.796251e-04
-# 13 8.357299e-04
-# 15 8.963714e-04
-# 19 8.628807e-04
-# 23 8.916786e-04
-# 31 9.092442e-04
-# 37 9.269135e-04
-# 43 9.217953e-04
-# 47 9.403844e-04
-# 81 9.728298e-04
-# 93 1.027458e-03
-# 105 1.021146e-03
-# 119 1.080354e-03
+# Expected amplitude at each antenna, from the EventGenerator (RM2, uV/m),
+# for reference: AntennaID Amplitude
+# 18 1.112877e+02
+# 22 1.714207e+02
+# 26 1.720320e+02
+# 34 5.532779e+02
+# 42 2.132428e+02
+# 50 1.208885e+02
+# 54 1.285649e+03
 ####################################################################################
 
 ######################################################################################
@@ -84,14 +68,13 @@ PropagatePrimary On
 #Configure the site
 #------------------------------------------------------------------------------
 # Define a new site (note that the Ground Altitude will be overriden if the GroundAlitude directive is used)
-AddSite GP65NCS 40.96 deg 93.97 deg 1231.00 m
+AddSite Xiaodushan 40.99 deg 93.94 deg 1264.00 m
 # Select the new site
-Site GP65NCS
-#Seting the magnetic field (Values from IGRF 14 for the 2026 05 13, at 10km altitude, for 40.96 deg N  93.97 deg E)
-#
-GeomagneticField 56.466 uT 62.038 deg 0.053 deg
+Site Xiaodushan
+#Seting the magnetic field (if it is not set manually, it will look in IGRF13
+GeomagneticField 56.482 uT 61.6 deg 0.1253 deg
 #Setting the date is irrelevant if we manually set the Magnetic Field, but if not, is used to get the magnetic field for that date
-Date 2026 05 13
+Date 2022 10 26
 
 #Configure the atmosphere
 #------------------------------------------------------------------------------
@@ -161,7 +144,7 @@ CoREASOutput On
 #not a sample and hold logic.
 TimeDomainBin 0.50 ns
 #
-# Check Earth Shadow (default was Off on ZHAireS 1.0.30, but on 1.2 is On so i put it here)
+# Chack Earth Shadow (default was Off on ZHAireS 1.0.30, but now is on so i put it here)
 EarthShadow Off
 #
 End

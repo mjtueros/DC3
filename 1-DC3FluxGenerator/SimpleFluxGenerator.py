@@ -24,6 +24,7 @@ import configparser
 import numpy as np
 import sqlite3
 import random
+import matplotlib.pyplot as plt
 
 # The plots of each section; PlotFluxFromDatabase.py makes the same plots from a saved database
 from FluxPlots import plot_flux_distributions
@@ -236,7 +237,35 @@ cursor.executemany("""
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """, showers_data)
 
+OutputDatabase.write_run_settings(conn, {
+    "LibraryPrefix": LibraryPrefix,
+    "ModelBins": ",".join(ModelBins),
+    "PrimaryBins": ",".join(PrimaryBins),
+    "mintheta": repr(mintheta),
+    "maxtheta": repr(maxtheta),
+    "minphi": repr(minphi),
+    "maxphi": repr(maxphi),
+    "Emin": repr(Emin),
+    "Emax": repr(Emax),
+    "natural_spectrum": natural_spectrum,
+    "natural_geometry": natural_geometry,
+})
+
 conn.commit()
 conn.close()
 
+figures_dir = os.path.join(out_dir or ".", "figures")
+saved_figures = plot_flux_distributions(
+    zenith_deg=RandomZeniths,
+    azimuth_deg=RandomAzimuths,
+    energy_gev=RandomEnergies,
+    show=False,
+    save_dir=figures_dir,
+    filename_prefix="1-",
+    natural_weight=ShowerNaturalWeights,
+)
+for fig in saved_figures.values():
+    plt.close(fig)
+
+print(f"Saved {len(saved_figures)} flux plots to {figures_dir}")
 print(f"Success! {Nsims} showers written to {OutputFileName}")

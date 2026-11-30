@@ -1,7 +1,7 @@
 # DC3 CoREAS Debug Library
 
 This directory contains a CoREAS (CORSIKA) implementation of the DC3 Debug Library.
-It holds the same 8 showers as `DebugLibraryZHAireS` (4 protons and 4 iron nuclei, 0.13 to 0.91 EeV, zenith 70 to 74°), so it can be simulated again quickly, and the two libraries can be compared shower by shower.
+Debug libraries have **16 events** (8 showers with `reuse = 2` in Stage 4; 4 protons and 4 iron nuclei, 0.13 to 0.91 EeV, zenith 70 to 74°) and are intended for debugging and shower-by-shower comparisons.
 
 Only stages 1 and 2 of the DC3 chain have a CoREAS version so far; the Xmax getter for CoREAS libraries is issue #7.
 
