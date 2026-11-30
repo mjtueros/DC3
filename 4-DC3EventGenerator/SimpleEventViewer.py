@@ -115,7 +115,10 @@ def view_events_interactively(db_path):
     cax = fig.add_axes([0.87, 0.15, 0.03, 0.7])
 
     # 4. Cycle through the events
-    for i, event_row in enumerate(triggered_events):
+    n_events = len(triggered_events)
+    i = 0
+    while True:
+        event_row = triggered_events[i]
         ev_id, ev_name, shower_name, primary, energy_val, zenith, azimuth, tries, triggers, final_core_n, final_core_w, final_core_u, xmax_n, xmax_w, xmax_u = event_row
         energy_GeV = float(energy_val)  
         energy_EeV = energy_GeV * 1.0e-9
@@ -307,26 +310,35 @@ def view_events_interactively(db_path):
         # Draw the updated frame
         fig.canvas.draw_idle()
         plt.show(block=False)
-        print(f"Showing event {i+1}... Press any key on the plot to advance.")
+        print(f"Showing event {i+1}/{n_events}... Up/PgUp/Right: next | Down/PgDn/Left: prev | Esc/Backspace: exit.")
 
-        advance_event = False
+        nav_action = None
 
         def handle_key(event):
-            nonlocal advance_event
-            advance_event = True
+            nonlocal nav_action
+            key = (event.key or "").lower()
+            if key in ("up", "pageup", "right", "prior"):
+                nav_action = "next"
+            elif key in ("down", "pagedown", "left", "next"):
+                nav_action = "prev"
+            elif key in ("escape", "backspace"):
+                nav_action = "quit"
 
         key_cid = fig.canvas.mpl_connect('key_press_event', handle_key)
-        user_quit = False
-        while not advance_event:
+        while nav_action is None:
             if not plt.fignum_exists(fig.number):
-                user_quit = True
+                nav_action = "quit"
                 break
             plt.pause(0.05)
 
         fig.canvas.mpl_disconnect(key_cid)
-        if user_quit:
-            print("\nPlot window closed by user. Exiting.")
+        if nav_action == "quit":
+            print("\nExiting viewer.")
             break
+        elif nav_action == "prev":
+            i = (i - 1) % n_events
+        else:
+            i = (i + 1) % n_events
 
     # 5. Clean up
     plt.ioff()

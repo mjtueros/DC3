@@ -109,10 +109,10 @@ def load_simulated_trace(sim_dir, event_name, shower_name, ant_id):
     return None
 
 
-def plot_trace_comparison(trace_fig, ev_name, selected_antennas):
+def plot_trace_comparison(trace_fig, ev_name, selected_antennas, interp_label="RM"):
     """
-    Plots interpolated vs simulated traces (and relative differences when both exist)
-    for all selected antennas on trace_fig using absolute time (ns).
+    Plots interpolated vs simulated traces for all selected antennas on trace_fig:
+    left column in absolute time (ns), right column in time relative to trace start (ns).
     selected_antennas: dict mapping ant_id -> {"interp": (t,Ex,Ey,Ez)|None, "sim": (t,Ex,Ey,Ez)|None, "rel_pos": (N,W,U)}
     """
     trace_fig.clf()
@@ -124,16 +124,8 @@ def plot_trace_comparison(trace_fig, ev_name, selected_antennas):
         trace_fig.canvas.draw_idle()
         return
 
-    any_both = any(
-        info["interp"] is not None and info["sim"] is not None
-        for info in selected_antennas.values()
-    )
-
     colors = plt.rcParams['axes.prop_cycle'].by_key()['color']
-    ncols = 2 if any_both else 1
-    axs = trace_fig.subplots(3, ncols, sharex=True)
-    if ncols == 1:
-        axs = axs[:, np.newaxis]
+    axs = trace_fig.subplots(3, 2, sharex='col', sharey='row')
 
     pol_names = ["Ex", "Ey", "Ez"]
     for idx_ant, (ant_id, info) in enumerate(selected_antennas.items()):
@@ -141,61 +133,37 @@ def plot_trace_comparison(trace_fig, ev_name, selected_antennas):
         interp_data = info["interp"]
         sim_data = info["sim"]
 
-        if interp_data is not None and sim_data is not None:
+        if interp_data is not None:
             t_int, ex_int, ey_int, ez_int = interp_data
-            t_sim, ex_sim, ey_sim, ez_sim = sim_data
-            ex_sim_r = np.interp(t_int, t_sim, ex_sim, left=0.0, right=0.0)
-            ey_sim_r = np.interp(t_int, t_sim, ey_sim, left=0.0, right=0.0)
-            ez_sim_r = np.interp(t_int, t_sim, ez_sim, left=0.0, right=0.0)
-
-            s_ints = [ex_int, ey_int, ez_int]
-            s_sims = [ex_sim, ey_sim, ez_sim]
-            s_sims_r = [ex_sim_r, ey_sim_r, ez_sim_r]
-
-            for i in range(3):
-                ax_wf = axs[i, 0]
-                ax_wf.plot(t_int, s_ints[i], color=col, lw=1.5, linestyle='-',
-                           label=f"Ant {ant_id} RM" if i == 0 else None)
-                ax_wf.plot(t_sim, s_sims[i], color=col, lw=1.3, linestyle='--', alpha=0.85,
-                           label=f"Ant {ant_id} ZHS" if i == 0 else None)
-
-                ax_diff = axs[i, 1]
-                peak_sim = float(np.max(np.abs(s_sims[i])))
-                diff = s_ints[i] - s_sims_r[i]
-                rel_diff_pct = (diff / peak_sim) * 100.0 if peak_sim > 1e-9 else np.zeros_like(diff)
-                ax_diff.plot(t_int, rel_diff_pct, color=col, lw=1.2,
-                             label=f"Ant {ant_id}" if i == 0 else None)
-
-        elif interp_data is not None:
-            t_int, ex_int, ey_int, ez_int = interp_data
+            t_int_rel = t_int - t_int[0]
             for i, s in enumerate((ex_int, ey_int, ez_int)):
-                axs[i, 0].plot(t_int, s, color=col, lw=1.5, linestyle='-',
-                               label=f"Ant {ant_id} RM" if i == 0 else None)
+                lbl = f"Ant {ant_id} {interp_label}" if i == 0 else None
+                axs[i, 0].plot(t_int, s, color=col, lw=1.5, linestyle='-', label=lbl)
+                axs[i, 1].plot(t_int_rel, s, color=col, lw=1.5, linestyle='-', label=lbl)
 
-        elif sim_data is not None:
+        if sim_data is not None:
             t_sim, ex_sim, ey_sim, ez_sim = sim_data
+            t_sim_rel = t_sim - t_sim[0]
+            alpha = 0.85 if interp_data is not None else 1.0
+            lw = 1.3 if interp_data is not None else 1.5
             for i, s in enumerate((ex_sim, ey_sim, ez_sim)):
-                axs[i, 0].plot(t_sim, s, color=col, lw=1.5, linestyle='--',
-                               label=f"Ant {ant_id} ZHS" if i == 0 else None)
+                lbl = f"Ant {ant_id} ZHS" if i == 0 else None
+                axs[i, 0].plot(t_sim, s, color=col, lw=lw, linestyle='--', alpha=alpha, label=lbl)
+                axs[i, 1].plot(t_sim_rel, s, color=col, lw=lw, linestyle='--', alpha=alpha, label=lbl)
 
     for i, pname in enumerate(pol_names):
         axs[i, 0].set_ylabel(f"{pname} (µV/m)", fontsize=10)
         axs[i, 0].grid(True, linestyle="--", alpha=0.5)
-        if any_both:
-            axs[i, 1].axhline(0, color='black', linestyle=':', lw=0.8, alpha=0.7)
-            axs[i, 1].set_ylabel(f"Δ{pname} / Peak_sim (%)", fontsize=10)
-            axs[i, 1].grid(True, linestyle="--", alpha=0.5)
+        axs[i, 1].grid(True, linestyle="--", alpha=0.5)
 
     axs[0, 0].legend(loc='upper right', fontsize=8, ncol=2)
     axs[2, 0].set_xlabel("Absolute Time (ns)", fontsize=10)
-    if any_both:
-        axs[0, 1].legend(loc='upper right', fontsize=8)
-        axs[2, 1].set_xlabel("Absolute Time (ns)", fontsize=10)
+    axs[2, 1].set_xlabel("Time Relative to Trace Start (ns)", fontsize=10)
 
     ant_list_str = ", ".join(str(aid) for aid in selected_antennas.keys())
     trace_fig.suptitle(
         f"Event: {ev_name} | Selected Antennas: [{ant_list_str}]\n"
-        f"(Solid: Interpolated RM, Dashed: Simulated ZHAireS | Right-click map to clear)",
+        f"(Solid: {interp_label}, Dashed: Simulated ZHAireS | Right-click map to clear)",
         fontsize=11
     )
     trace_fig.tight_layout()
@@ -261,6 +229,7 @@ def view_events_interactively(db_path, sim_dir=None):
     cone_angle_deg = float(row[0]) if row else None
 
     rs_map = dict(cursor.execute("SELECT Name, Value FROM RunSettings").fetchall())
+    interpolator_label = rs_map.get("Interpolator", "RM")
     hex_size = float(rs_map["hex_size"]) if "hex_size" in rs_map else None
     hex_inner = float(rs_map.get("hex_inner", 0.0))
     center_n = float(rs_map.get("center_n", 0.0))
@@ -281,8 +250,9 @@ def view_events_interactively(db_path, sim_dir=None):
         print("Simulated events library: (none specified)")
     print("\nInteractive controls:")
     print("  - CLICK an antenna to inspect its waveforms and relative differences")
-    print("  - PRESS ANY KEY in the map window to advance to the next event")
-    print("  - CLOSE window to exit\n")
+    print("  - UP / PGUP / RIGHT: next event (loops around)")
+    print("  - DOWN / PGDN / LEFT: previous event (loops around)")
+    print("  - ESC / BACKSPACE or close window: exit\n")
 
     # 3. Setup interactive plots
     plt.ion()
@@ -293,7 +263,10 @@ def view_events_interactively(db_path, sim_dir=None):
     trace_fig = None
 
     # 4. Cycle through events
-    for i, event_row in enumerate(triggered_events):
+    n_events = len(triggered_events)
+    i = 0
+    while True:
+        event_row = triggered_events[i]
         (ev_id, ev_name, shower_name, primary, energy_val, zenith, azimuth,
          tries, triggers, final_core_n, final_core_w, final_core_u,
          xmax_n, xmax_w, xmax_u) = event_row
@@ -468,12 +441,12 @@ def view_events_interactively(db_path, sim_dir=None):
                                    markerfacecolor='none', zorder=6)
 
         plt.draw()
-        print(f"\nShowing event {i+1}/{len(triggered_events)}: {ev_name}")
+        print(f"\nShowing event {i+1}/{n_events}: {ev_name}")
         print("  -> Left-click antennas to add/remove them from the trace plot; right-click to clear.")
-        print("  -> Press any key on either window to advance to the next event.")
+        print("  -> Up/PgUp/Right: next | Down/PgDn/Left: previous | Esc/Backspace: exit.")
 
         # Interactive click handler
-        advance_event = False
+        nav_action = None
         trace_key_cid = None
         selected_antennas = {}
 
@@ -487,8 +460,14 @@ def view_events_interactively(db_path, sim_dir=None):
             fig.canvas.draw_idle()
 
         def handle_key(event):
-            nonlocal advance_event
-            advance_event = True
+            nonlocal nav_action
+            key = (event.key or "").lower()
+            if key in ("up", "pageup", "right", "prior"):
+                nav_action = "next"
+            elif key in ("down", "pagedown", "left", "next"):
+                nav_action = "prev"
+            elif key in ("escape", "backspace"):
+                nav_action = "quit"
 
         def handle_click(event):
             nonlocal trace_fig, trace_key_cid
@@ -499,7 +478,7 @@ def view_events_interactively(db_path, sim_dir=None):
                 selected_antennas.clear()
                 _update_selected_markers()
                 if trace_fig is not None and plt.fignum_exists(trace_fig.number):
-                    plot_trace_comparison(trace_fig, ev_name, selected_antennas)
+                    plot_trace_comparison(trace_fig, ev_name, selected_antennas, interp_label=interpolator_label)
                 return
 
             # Compute pixel distance to all antennas
@@ -559,7 +538,7 @@ def view_events_interactively(db_path, sim_dir=None):
                 if trace_fig is None or not plt.fignum_exists(trace_fig.number):
                     trace_fig = plt.figure(figsize=(12, 7.5))
                     trace_key_cid = trace_fig.canvas.mpl_connect('key_press_event', handle_key)
-                plot_trace_comparison(trace_fig, ev_name, selected_antennas)
+                plot_trace_comparison(trace_fig, ev_name, selected_antennas, interp_label=interpolator_label)
                 trace_fig.canvas.draw_idle()
 
         cid = fig.canvas.mpl_connect('button_press_event', handle_click)
@@ -570,10 +549,9 @@ def view_events_interactively(db_path, sim_dir=None):
         fig.canvas.draw_idle()
 
         # Loop on current event without plt.pause() (which raises/flickers windows)
-        user_quit = False
-        while not advance_event:
+        while nav_action is None:
             if not plt.fignum_exists(fig.number):
-                user_quit = True
+                nav_action = "quit"
                 break
             fig.canvas.flush_events()
             if trace_fig is not None and plt.fignum_exists(trace_fig.number):
@@ -585,9 +563,13 @@ def view_events_interactively(db_path, sim_dir=None):
         if trace_key_cid is not None and trace_fig is not None and plt.fignum_exists(trace_fig.number):
             trace_fig.canvas.mpl_disconnect(trace_key_cid)
 
-        if user_quit:
-            print("\nViewer window closed by user. Exiting.")
+        if nav_action == "quit":
+            print("\nExiting viewer.")
             break
+        elif nav_action == "prev":
+            i = (i - 1) % n_events
+        else:
+            i = (i + 1) % n_events
 
     # 5. Clean up
     plt.ioff()
