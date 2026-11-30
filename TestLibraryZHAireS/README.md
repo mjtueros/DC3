@@ -1,9 +1,7 @@
 # DC3 ZHAireS Test Library
 
-This directory contains a ZHAireS implementation of the DC3 Test Library. 
-It is intended to be used with the DC3 framework to test everything.
-
-Its 250 events in the shower library, and only the indispensable files are kept in the output (.sry files, and antenna traces)
+This directory contains a ZHAireS implementation of the DC3 Test Library.
+Test libraries have **1,000 events** (`Nsims = 1000` in `Test_dc3_config_ZHAireS.ini`) and are intended for testing the full ZHAireS + RadioMorphing2 pipeline.
 
 It takes some time to reproduce, try not to modify it.
 

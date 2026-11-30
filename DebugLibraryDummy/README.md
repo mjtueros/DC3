@@ -1,7 +1,7 @@
 # DC3 Dummy Debug Library
 
-This directory contains a dummy implementation of the DC3 Debug Library. 
-It is intended to be used with the DC3 framework to test the shower input generator without the need to actually do the shower simulations.
+This directory contains a dummy implementation of the DC3 Debug Library.
+Debug libraries have **16 events** (8 showers with `reuse = 2`) and are intended for debugging the DC3 pipeline without running full shower simulations.
 
 ## Usage
 
