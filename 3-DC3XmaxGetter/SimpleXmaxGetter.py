@@ -28,6 +28,7 @@ import utils
 import DummyXmaxGetter
 import ZHAireSXmaxGetter
 import CoREASXmaxGetter
+import SimpleXmaxPlot
 
 AiresInfo, AiresInp = utils.get_zhairestools_path()
 
@@ -96,7 +97,7 @@ def select_new_showers(rows, existing):
 
 
 def process_sqlite(input_file, output_file, librarytype, librarydir=".", detector_alt_km=1.4,
-                   existing=None, overwrite=False, run_settings=None):
+                   fluctuations=True, existing=None, overwrite=False, run_settings=None):
     """
     Computes Xmax for the showers of the flux database input_file and writes the output database.
     existing (ShowerName -> ShowerNumber of the showers already in it) appends only the new showers;
@@ -160,8 +161,12 @@ def process_sqlite(input_file, output_file, librarytype, librarydir=".", detecto
         if(librarytype=="Dummy"):
           
             try:
-                distance, alt, xmax = DummyXmaxGetter.calculate_event_xmax(row, detector_alt_km=detector_alt_km)
-                emfraction = 0.75
+                distance, alt, xmax = DummyXmaxGetter.calculate_event_xmax(
+                    row, detector_alt_km=detector_alt_km, fluctuations=fluctuations
+                )
+                emfraction = DummyXmaxGetter.calculate_event_em_energy_fraction(
+                    row, fluctuations=fluctuations
+                )
             except Exception as exc:
                 shower_id = row["ShowerNumber"]
                 print(
@@ -258,6 +263,10 @@ def main():
     input_file = utils.resolve_ini_path(config_file, sec.get("InputFile", fallback="ExampleFlux.sqlite"))
     output_file = utils.resolve_ini_path(config_file, sec.get("OutputFile", fallback="ExampleFluxWithXmax.sqlite"))
     detector_alt_km = sec.getfloat("detector_alt_km", fallback=1.4)
+    fluctuations = sec.getboolean("fluctuations", fallback=True)
+    xmax_seed = sec.getint("XmaxSeed", fallback=None)
+    if xmax_seed is not None:
+        np.random.seed(xmax_seed)
     show_plots_flag = sec.getboolean("show_plots", fallback=False)
     librarytype = sec.get("LibraryType", fallback="Dummy")
     librarydir = utils.resolve_ini_path(config_file, sec.get("LibraryDir", fallback="ShowerLibrary"))
@@ -270,6 +279,9 @@ def main():
     print(f"Output DB:        {output_file}")
     if librarytype == "Dummy":
       print(f"Detector Alt:     {detector_alt_km} km")
+      print(f"Fluctuations:     {fluctuations}")
+      if xmax_seed is not None:
+          print(f"Seed:             {xmax_seed}")
     print(f"Show Plots:       {show_plots_flag}")
     print(f"Xmax Source:      {librarytype}")
     if librarytype in ["ZHAireS", "CoREAS"]:
@@ -296,6 +308,7 @@ def main():
         "LibraryType": librarytype,
         "LibraryDir": OutputDatabase.path_setting(librarydir, output_file) if librarytype in ["ZHAireS", "CoREAS"] else "None",
         "detector_alt_km": repr(detector_alt_km) if librarytype == "Dummy" else "None",
+        "fluctuations": repr(fluctuations) if librarytype == "Dummy" else "None",
     }
     # An existing output database is only changed if you say so (issue #51): overwrite it, append the showers
     # that are not in it yet, or exit
@@ -309,15 +322,34 @@ def main():
 
     utils.pause_for_review(5.0)
 
-    if show_plots_flag:
-        DummyXmaxGetter.show_plots()
+    if show_plots_flag and librarytype == "Dummy":
+        DummyXmaxGetter.show_plots(detector_alt_km=detector_alt_km, show=True)
 
     try:
         process_sqlite(input_file, output_file, librarytype ,librarydir, detector_alt_km=detector_alt_km,
-                       existing=existing, overwrite=overwrite, run_settings=run_settings)
+                       fluctuations=fluctuations, existing=existing, overwrite=overwrite, run_settings=run_settings)
     except Exception as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         sys.exit(1)
+
+    figures_dir = os.path.join(out_dir or ".", "figures")
+    if librarytype == "Dummy":
+        DummyXmaxGetter.show_plots(
+            detector_alt_km=detector_alt_km,
+            show=False,
+            save_dir=figures_dir,
+            filename_prefix="3-",
+        )
+    SimpleXmaxPlot.plot_xmax_vs_energy(
+        output_file,
+        plot_path=os.path.join(figures_dir, "3-XmaxVsEnergy.png"),
+        show=show_plots_flag,
+    )
+    SimpleXmaxPlot.plot_non_em_fraction_vs_energy(
+        output_file,
+        plot_path=os.path.join(figures_dir, "3-NonEmFractionVsEnergy.png"),
+        show=show_plots_flag,
+    )
 
 
 if __name__ == "__main__":

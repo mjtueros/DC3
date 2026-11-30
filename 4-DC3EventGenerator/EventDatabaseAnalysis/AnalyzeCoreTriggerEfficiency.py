@@ -13,12 +13,17 @@ import csv
 import math
 import os
 import sqlite3
+import sys
 from typing import Optional, Tuple
 
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.colors import LogNorm
 import numpy as np
+
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "DC3Common"))
+import Hexagon
 
 
 def load_antenna_positions(csv_path: str) -> Tuple[np.ndarray, np.ndarray]:
@@ -95,6 +100,61 @@ def load_tested_cores(
         arr[:, 7].astype(np.int64),
         area_km2,
     )
+
+
+def load_event_rates(db_path: str) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Load (energy_eev, zenith_deg, natural_rate_yr) for triggered events."""
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    rows = conn.execute(
+        """
+        SELECT Energy_GeV / 1e9, Zenith_Deg, NaturalRate_per_yr
+        FROM Events
+        WHERE Triggers > 0 AND NaturalRate_per_yr IS NOT NULL
+        """
+    ).fetchall()
+    conn.close()
+    if not rows:
+        return np.array([]), np.array([]), np.array([])
+    arr = np.asarray(rows, dtype=np.float64)
+    return arr[:, 0], arr[:, 1], arr[:, 2]
+
+
+def load_hex_and_natural_cores(db_path: str):
+    """Load tested cores with hexagonal radius, ShowerWeight, NaturalRate_per_yr, EventID, and RunSettings."""
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    rows = conn.execute(
+        """
+        SELECT t.Core_N, t.Core_W, t.Triggered,
+               e.ShowerWeight, e.NaturalRate_per_yr, e.Triggers, e.EventID, e.Zenith_Deg
+        FROM TestedCores t
+        JOIN Events e ON t.EventID = e.EventID
+        """
+    ).fetchall()
+    rs_map = dict(conn.execute("SELECT Name, Value FROM RunSettings").fetchall())
+    conn.close()
+
+    arr = np.asarray(rows, dtype=np.float64)
+    center_n = float(rs_map.get("center_n", 0.0))
+    center_w = float(rs_map.get("center_w", 0.0))
+    hex_size_km = float(rs_map.get("hex_size", 7000.0)) / 1000.0
+    hex_inner_km = float(rs_map.get("hex_inner", 0.0)) / 1000.0
+    reuse = float(rs_map.get("reuse", 1.0))
+    area_km2 = Hexagon.area_km2(hex_size_km * 1000.0, hex_inner_km * 1000.0)
+    hex_r_km = Hexagon.hex_radius(arr[:, 0] - center_n, arr[:, 1] - center_w) / 1000.0
+
+    return {
+        "hex_r_km": hex_r_km,
+        "triggered": arr[:, 2].astype(bool),
+        "shower_weight": arr[:, 3],
+        "natural_rate_yr": arr[:, 4],
+        "triggers": arr[:, 5],
+        "event_id": arr[:, 6].astype(np.int64),
+        "zenith_deg": arr[:, 7],
+        "hex_size_km": hex_size_km,
+        "hex_inner_km": hex_inner_km,
+        "area_km2": area_km2,
+        "reuse": reuse,
+    }
 
 
 def wilson_half_width(k: np.ndarray, n: np.ndarray, z: float = 1.0) -> np.ndarray:
@@ -639,12 +699,21 @@ def plot_effective_area(
     ev_p = np.asarray(ev_p)
     ev_n = np.asarray(ev_n, dtype=np.float64)
 
-    e_edges = _bin_edges(ev_e, 4)
+    log_e = np.log10(ev_e)
+    step = 0.2
+    low = np.floor(np.min(log_e) / step + 1e-9) * step
+    high = np.ceil(np.max(log_e) / step - 1e-9) * step
+    log_edges = np.round(np.arange(low, high + 0.5 * step, step), 10)
+    if len(log_edges) < 2:
+        log_edges = np.linspace(np.min(log_e), np.max(log_e), 5)
+    e_edges = 10.0 ** log_edges
+    n_bins = len(e_edges) - 1
+
     centers, a_eff, sig_core, sig_shower, sig_tot = [], [], [], [], []
 
-    for j in range(4):
+    for j in range(n_bins):
         lo, hi = e_edges[j], e_edges[j + 1]
-        m = (ev_e >= lo) & (ev_e <= hi if j == 3 else ev_e < hi)
+        m = (ev_e >= lo) & (ev_e <= hi if j == n_bins - 1 else ev_e < hi)
         if not np.any(m):
             continue
         w = ev_w[m]
@@ -657,7 +726,7 @@ def plot_effective_area(
         var_shower = float(np.sum((w ** 2) * ((p - p_bar) ** 2)) / (w_sum ** 2))
         var_tot = var_core + var_shower
 
-        centers.append(0.5 * (lo + hi))
+        centers.append(10.0 ** (0.5 * (log_edges[j] + log_edges[j + 1])))
         a_eff.append(area_km2 * p_bar)
         sig_core.append(area_km2 * math.sqrt(var_core))
         sig_shower.append(area_km2 * math.sqrt(var_shower))
@@ -673,7 +742,9 @@ def plot_effective_area(
     ax1.errorbar(centers, a_eff, yerr=sig_tot, fmt="o-", color="black", capsize=4, label="Total Uncertainty")
     ax1.errorbar(centers, a_eff, yerr=sig_core, fmt="s", color="tab:blue", capsize=3, alpha=0.8, label="Core-Sampling Only")
     ax1.set_xscale("log")
-    ax1.set_xlabel("Primary Energy (EeV)")
+    ax1.set_xticks(e_edges)
+    ax1.set_xticklabels([f"{val:.2g}" for val in e_edges], rotation=35, ha="right", fontsize=8)
+    ax1.set_xlabel("Primary Energy (EeV) [0.2 dex bins]")
     ax1.set_ylabel("Effective Area $A_{\\mathrm{eff}}$ (km²)")
     ax1.set_title(f"Effective Area vs. Energy ($A_{{\\mathrm{{hex}}}} = {area_km2:.1f}$ km²)")
     ax1.grid(True, which="both", linestyle="--", alpha=0.4)
@@ -683,11 +754,276 @@ def plot_effective_area(
     ax2.plot(centers, sig_shower, "^--", color="tab:red", label="Shower-to-Shower $\\sigma_{\\mathrm{shower}}$")
     ax2.plot(centers, sig_core, "s:", color="tab:blue", label="Core-Sampling $\\sigma_{\\mathrm{core}}$")
     ax2.set_xscale("log")
-    ax2.set_xlabel("Primary Energy (EeV)")
+    ax2.set_xticks(e_edges)
+    ax2.set_xticklabels([f"{val:.2g}" for val in e_edges], rotation=35, ha="right", fontsize=8)
+    ax2.set_xlabel("Primary Energy (EeV) [0.2 dex bins]")
     ax2.set_ylabel("Uncertainty $\\sigma_{A_{\\mathrm{eff}}}$ (km²)")
     ax2.set_title("Error Budget: Core-Sampling vs. Shower-to-Shower")
     ax2.grid(True, which="both", linestyle="--", alpha=0.4)
     ax2.legend(loc="best", fontsize=9)
+
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+    print(f"Saved: {out_path}")
+
+
+def _log_energy_and_zenith_edges(energy_eev: np.ndarray, zenith_deg: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """Return 0.2 dex log10(E/EeV) edges and 10 log10(1/cos(theta)) edges matching Step 1."""
+    log_e = np.log10(energy_eev)
+    step = 0.2
+    low = np.floor(np.min(log_e) / step + 1e-9) * step
+    high = np.ceil(np.max(log_e) / step - 1e-9) * step
+    e_log_edges = np.round(np.arange(low, high + 0.5 * step, step), 10)
+    if len(e_log_edges) < 2:
+        e_log_edges = np.linspace(np.min(log_e), np.max(log_e), 11)
+
+    z_log = np.log10(1.0 / np.cos(np.deg2rad(zenith_deg)))
+    z_log_edges = np.linspace(float(np.min(z_log)), float(np.max(z_log)), 11)
+    return e_log_edges, z_log_edges
+
+
+def plot_expected_events_3months(
+    energy_eev: np.ndarray,
+    zenith_deg: np.ndarray,
+    natural_rate_yr: np.ndarray,
+    out_path: str,
+) -> None:
+    """Plot expected triggered events in 3 months (0.25 yr) by energy bin and zenith bin."""
+    if len(natural_rate_yr) == 0:
+        print("WARNING: No NaturalRate_per_yr values found; skipping 3-month event rate plots.")
+        return
+
+    counts_3mo = 0.25 * natural_rate_yr
+    log_e = np.log10(energy_eev)
+    z_log = np.log10(1.0 / np.cos(np.deg2rad(zenith_deg)))
+    e_log_edges, z_log_edges = _log_energy_and_zenith_edges(energy_eev, zenith_deg)
+
+    e_sum, _ = np.histogram(log_e, bins=e_log_edges, weights=counts_3mo)
+    e_var, _ = np.histogram(log_e, bins=e_log_edges, weights=counts_3mo ** 2)
+    e_err = np.sqrt(e_var)
+    e_centers = 0.5 * (e_log_edges[:-1] + e_log_edges[1:])
+    e_widths = np.diff(e_log_edges)
+
+    z_sum, _ = np.histogram(z_log, bins=z_log_edges, weights=counts_3mo)
+    z_var, _ = np.histogram(z_log, bins=z_log_edges, weights=counts_3mo ** 2)
+    z_err = np.sqrt(z_var)
+    z_centers = 0.5 * (z_log_edges[:-1] + z_log_edges[1:])
+    z_widths = np.diff(z_log_edges)
+    z_deg_labels = [f"{np.degrees(np.arccos(10.0 ** (-x))):.1f}°" for x in z_log_edges]
+
+    total_3mo = float(np.sum(counts_3mo))
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 5.5))
+
+    ax1.bar(e_centers, e_sum, width=e_widths, color="#ff7f0e", edgecolor="black", alpha=0.8)
+    ax1.errorbar(e_centers, e_sum, yerr=e_err, fmt="none", ecolor="black", elinewidth=1.2, capsize=3)
+    ax1.set_yscale("log")
+    ax1.set_xticks(e_log_edges)
+    ax1.set_xlabel(r"$\log_{10}(E / \mathrm{EeV})$")
+    ax1.set_ylabel("Expected Triggered Events in 3 Months")
+    ax1.set_title(f"3-Month Event Yield by Energy (Total = {total_3mo:,.0f})")
+    ax1.grid(True, which="both", linestyle="--", alpha=0.35)
+
+    ax2.bar(z_centers, z_sum, width=z_widths, color="#1f77b4", edgecolor="black", alpha=0.8)
+    ax2.errorbar(z_centers, z_sum, yerr=z_err, fmt="none", ecolor="black", elinewidth=1.2, capsize=3)
+    ax2.set_yscale("log")
+    ax2.set_xticks(z_log_edges)
+    ax2.set_xticklabels(z_deg_labels, rotation=35, ha="right", fontsize=9)
+    ax2.set_xlabel(r"Zenith Bin Limits on $\log_{10}(1/\cos\theta)$ Scale")
+    ax2.set_ylabel("Expected Triggered Events in 3 Months")
+    ax2.set_title(f"3-Month Event Yield by Zenith (Total = {total_3mo:,.0f})")
+    ax2.grid(True, which="both", linestyle="--", alpha=0.35)
+
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+    print(f"Saved: {out_path}")
+
+
+def plot_expected_events_3months_grid(
+    energy_eev: np.ndarray,
+    zenith_deg: np.ndarray,
+    natural_rate_yr: np.ndarray,
+    out_path: str,
+) -> None:
+    """Plot a 10x10 grid of expected triggered events in 3 months vs (logE, log(1/cos theta))."""
+    if len(natural_rate_yr) == 0:
+        return
+
+    counts_3mo = 0.25 * natural_rate_yr
+    log_e = np.log10(energy_eev)
+    z_log = np.log10(1.0 / np.cos(np.deg2rad(zenith_deg)))
+    e_log_edges, z_log_edges = _log_energy_and_zenith_edges(energy_eev, zenith_deg)
+
+    grid, _, _ = np.histogram2d(z_log, log_e, bins=[z_log_edges, e_log_edges], weights=counts_3mo)
+    z_deg_labels = [f"{np.degrees(np.arccos(10.0 ** (-x))):.1f}°" for x in z_log_edges]
+
+    positive = grid[grid > 0]
+    vmin = float(np.min(positive)) if len(positive) > 0 else 1e-2
+    vmax = float(np.max(positive)) if len(positive) > 0 else 1.0
+    masked = np.ma.masked_where(grid <= 0, grid)
+
+    fig, ax = plt.subplots(figsize=(11.5, 7.5))
+    cmap = plt.cm.viridis.copy()
+    cmap.set_bad(color="#f0f0f0")
+    mesh = ax.pcolormesh(e_log_edges, z_log_edges, masked, cmap=cmap, norm=LogNorm(vmin=vmin, vmax=vmax))
+    fig.colorbar(mesh, ax=ax, label="Expected Triggered Events in 3 Months")
+
+    for iz in range(len(z_log_edges) - 1):
+        for ie in range(len(e_log_edges) - 1):
+            val = grid[iz, ie]
+            if val <= 0:
+                txt = "0"
+                color = "0.4"
+            else:
+                txt = f"{val:.0f}" if val >= 10 else (f"{val:.1f}" if val >= 1 else f"{val:.2f}")
+                color = "white" if val < math.sqrt(vmin * vmax) else "black"
+            ax.text(
+                0.5 * (e_log_edges[ie] + e_log_edges[ie + 1]),
+                0.5 * (z_log_edges[iz] + z_log_edges[iz + 1]),
+                txt,
+                ha="center",
+                va="center",
+                fontsize=7.5,
+                color=color,
+            )
+
+    ax.set_xticks(e_log_edges)
+    ax.set_yticks(z_log_edges)
+    ax.set_yticklabels(z_deg_labels, fontsize=9)
+    ax.set_xlabel(r"$\log_{10}(E / \mathrm{EeV})$")
+    ax.set_ylabel(r"Zenith Bin Limits on $\log_{10}(1/\cos\theta)$ Scale")
+    ax.set_title(f"Expected Triggered Events in 3 Months (Total = {np.sum(counts_3mo):,.0f})")
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+    print(f"Saved: {out_path}")
+
+
+def plot_expected_events_vs_hex_radius(hex_data: dict, out_path: str, n_bins: int = 10) -> None:
+    """Plot expected triggered events in 3 months (0.25 yr) vs hexagonal radius in 10 bins."""
+    nat_rate = hex_data["natural_rate_yr"]
+    triggers = hex_data["triggers"]
+    if np.all(np.isnan(nat_rate)):
+        print("WARNING: Missing NaturalRate_per_yr; skipping hex-radius event yield plot.")
+        return
+
+    hex_r_km = hex_data["hex_r_km"]
+    trig = hex_data["triggered"]
+    ev_id = hex_data["event_id"]
+    r_edges = np.linspace(hex_data["hex_inner_km"], hex_data["hex_size_km"], n_bins + 1)
+    r_centers = 0.5 * (r_edges[:-1] + r_edges[1:])
+    r_widths = np.diff(r_edges)
+
+    unique_ev, inv = np.unique(ev_id, return_inverse=True)
+
+    # Each triggered core of shower s represents (0.25 * NaturalRate_per_yr) / Triggers
+    core_yield_3mo = np.zeros_like(nat_rate, dtype=np.float64)
+    valid = trig & (triggers > 0) & ~np.isnan(nat_rate)
+    core_yield_3mo[valid] = 0.25 * nat_rate[valid] / triggers[valid]
+
+    ring_yield = np.zeros(n_bins)
+    ring_err = np.zeros(n_bins)
+    bin_idx = np.clip(np.digitize(hex_r_km, r_edges) - 1, 0, n_bins - 1)
+    for k in range(n_bins):
+        m = bin_idx == k
+        ring_yield[k] = float(np.sum(core_yield_3mo[m]))
+        # Group by EventID for shower-level MC variance
+        ev_sums = np.bincount(inv[m], weights=core_yield_3mo[m], minlength=len(unique_ev))
+        ring_err[k] = float(np.sqrt(np.sum(ev_sums ** 2)))
+
+    total_3mo = float(np.sum(ring_yield))
+    cum_frac = 100.0 * np.cumsum(ring_yield) / total_3mo if total_3mo > 0 else np.zeros(n_bins)
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.5, 5.2))
+    ax1.bar(r_centers, ring_yield, width=r_widths, color="#2ca02c", edgecolor="black", alpha=0.8)
+    ax1.errorbar(r_centers, ring_yield, yerr=ring_err, fmt="none", ecolor="black", elinewidth=1.2, capsize=3)
+    ax1.set_xticks(r_edges)
+    ax1.set_xticklabels([f"{x:.1f}" for x in r_edges], fontsize=9)
+    ax1.set_xlabel("Hexagonal Radius (km)")
+    ax1.set_ylabel("Expected Triggered Events in 3 Months")
+    ax1.set_title(f"3-Month Event Yield vs. Hexagonal Radius (Total = {total_3mo:,.0f})")
+    ax1.grid(True, linestyle="--", alpha=0.35)
+
+    ax2.plot(r_edges[1:], cum_frac, "o-", color="#2ca02c", linewidth=2)
+    ax2.axhline(90.0, color="0.5", linestyle="--", linewidth=1, label="90% of events")
+    ax2.axhline(99.0, color="0.5", linestyle=":", linewidth=1, label="99% of events")
+    ax2.set_xticks(r_edges)
+    ax2.set_xticklabels([f"{x:.1f}" for x in r_edges], fontsize=9)
+    ax2.set_ylim(0, 105)
+    ax2.set_xlabel("Hexagonal Radius (km)")
+    ax2.set_ylabel("Cumulative Fraction of 3-Month Events (%)")
+    ax2.set_title("Cumulative Event Containment vs. Hexagonal Radius")
+    ax2.grid(True, linestyle="--", alpha=0.35)
+    ax2.legend(loc="lower right", fontsize=9)
+
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+    print(f"Saved: {out_path}")
+
+
+def plot_exposure_vs_hex_radius(hex_data: dict, out_path: str, n_bins: int = 10) -> None:
+    """Plot 3-month exposure (km^2 yr sr) and effective area vs hexagonal radius in 10 bins."""
+    hex_r_km = hex_data["hex_r_km"]
+    trig = hex_data["triggered"]
+    sw = hex_data["shower_weight"]
+    zen = hex_data["zenith_deg"]
+    r_edges = np.linspace(hex_data["hex_inner_km"], hex_data["hex_size_km"], n_bins + 1)
+    r_centers = 0.5 * (r_edges[:-1] + r_edges[1:])
+    r_widths = np.diff(r_edges)
+
+    theta_min = math.radians(float(np.min(zen)))
+    theta_max = math.radians(float(np.max(zen)))
+    solid_angle_sr = 2.0 * math.pi * (math.cos(theta_min) - math.cos(theta_max))
+    t_yr = 0.25  # 3 months
+
+    ring_area_km2 = np.array([
+        1.5 * math.sqrt(3.0) * (r_edges[k + 1] ** 2 - r_edges[k] ** 2)
+        for k in range(n_bins)
+    ])
+    ring_eff = np.zeros(n_bins)
+    bin_idx = np.clip(np.digitize(hex_r_km, r_edges) - 1, 0, n_bins - 1)
+    for k in range(n_bins):
+        m = bin_idx == k
+        w_sum = float(np.sum(sw[m]))
+        if w_sum > 0:
+            ring_eff[k] = float(np.sum(sw[m & trig]) / w_sum)
+
+    ring_aeff = ring_area_km2 * ring_eff
+    ring_exposure = ring_aeff * solid_angle_sr * t_yr
+    cum_aeff = np.cumsum(ring_aeff)
+    cum_exposure = np.cumsum(ring_exposure)
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.5, 5.2))
+    ax1.bar(r_centers, ring_exposure, width=r_widths, color="#1f77b4", edgecolor="black", alpha=0.8, label="Ring Exposure")
+    ax1.set_xticks(r_edges)
+    ax1.set_xticklabels([f"{x:.1f}" for x in r_edges], fontsize=9)
+    ax1.set_xlabel("Hexagonal Radius (km)")
+    ax1.set_ylabel("Differential 3-Month Exposure (km² yr sr)")
+    ax1.set_title(f"Differential Exposure per Ring ($\\Delta\\Omega = {solid_angle_sr:.2f}$ sr, $T = 0.25$ yr)")
+    ax1.grid(True, linestyle="--", alpha=0.35)
+
+    ax1b = ax1.twinx()
+    ax1b.plot(r_centers, 100.0 * ring_eff, "o--", color="#d62728", linewidth=1.8, label="Trigger Efficiency (%)")
+    ax1b.set_ylabel("Ring Trigger Efficiency (%)", color="#d62728")
+    ax1b.set_ylim(0, max(10.0, 1.15 * float(np.max(100.0 * ring_eff))))
+    lines1, labels1 = ax1.get_legend_handles_labels()
+    lines2, labels2 = ax1b.get_legend_handles_labels()
+    ax1.legend(lines1 + lines2, labels1 + labels2, loc="upper right", fontsize=9)
+
+    ax2.plot(r_edges[1:], cum_exposure, "o-", color="#1f77b4", linewidth=2, label="Cumulative Exposure")
+    ax2.set_xticks(r_edges)
+    ax2.set_xticklabels([f"{x:.1f}" for x in r_edges], fontsize=9)
+    ax2.set_xlabel("Hexagonal Radius (km)")
+    ax2.set_ylabel("Cumulative 3-Month Exposure (km² yr sr)")
+    ax2.set_title(f"Cumulative Exposure ($A_{{\\mathrm{{eff,tot}}}} = {cum_aeff[-1]:.1f}$ km², $\\mathcal{{E}}_{{\\mathrm{{tot}}}} = {cum_exposure[-1]:.1f}$ km² yr sr)")
+    ax2.grid(True, linestyle="--", alpha=0.35)
+
+    ax2b = ax2.twinx()
+    ax2b.plot(r_edges[1:], cum_aeff, "s:", color="black", alpha=0.0)  # sync scale
+    ax2b.set_ylim(0, cum_aeff[-1] * (ax2.get_ylim()[1] / cum_exposure[-1]) if cum_exposure[-1] > 0 else 1.0)
+    ax2b.set_ylabel("Cumulative Effective Area $A_{\\mathrm{eff}}$ (km²)")
 
     fig.tight_layout()
     fig.savefig(out_path, dpi=150)
@@ -708,8 +1044,8 @@ def main() -> None:
     )
     parser.add_argument(
         "--out-dir",
-        default=os.path.join(repo_root, "Benchmark_RM2_v2", "plots"),
-        help="Output directory for plots.",
+        default=None,
+        help="Output directory for plots (defaults to the 'figures' subdirectory next to --db).",
     )
     parser.add_argument(
         "--antennas-csv",
@@ -724,7 +1060,8 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    os.makedirs(args.out_dir, exist_ok=True)
+    out_dir = args.out_dir or os.path.join(os.path.dirname(os.path.abspath(args.db)), "figures")
+    os.makedirs(out_dir, exist_ok=True)
     ant_w, ant_n = load_antenna_positions(args.antennas_csv)
     core_n, core_w, triggered, energy_eev, zenith_deg, azimuth_deg, shower_weight, event_id, area_km2 = load_tested_cores(args.db)
 
@@ -739,7 +1076,7 @@ def main() -> None:
         y_edges,
         ant_w,
         ant_n,
-        os.path.join(args.out_dir, "core_trigger_efficiency_all.png"),
+        os.path.join(out_dir, "TE-core_trigger_efficiency_all.png"),
     )
     plot_zenith_energy_grid(
         core_w,
@@ -751,14 +1088,14 @@ def main() -> None:
         y_edges,
         ant_w,
         ant_n,
-        os.path.join(args.out_dir, "core_trigger_efficiency_zenith_energy_grid.png"),
+        os.path.join(out_dir, "TE-core_trigger_efficiency_zenith_energy_grid.png"),
     )
     plot_polar_zenith_azimuth_by_energy(
         triggered,
         energy_eev,
         zenith_deg,
         azimuth_deg,
-        os.path.join(args.out_dir, "core_trigger_efficiency_polar_sky.png"),
+        os.path.join(out_dir, "TE-core_trigger_efficiency_polar_sky.png"),
     )
     plot_shower_aligned_footprint(
         core_n,
@@ -766,7 +1103,7 @@ def main() -> None:
         triggered,
         zenith_deg,
         azimuth_deg,
-        os.path.join(args.out_dir, "core_trigger_efficiency_shower_aligned.png"),
+        os.path.join(out_dir, "TE-core_trigger_efficiency_shower_aligned.png"),
         n_bins=args.bins,
     )
     plot_pairwise_marginalized_heatmaps(
@@ -774,7 +1111,7 @@ def main() -> None:
         energy_eev,
         zenith_deg,
         azimuth_deg,
-        os.path.join(args.out_dir, "core_trigger_efficiency_pairwise_summary.png"),
+        os.path.join(out_dir, "TE-core_trigger_efficiency_pairwise_summary.png"),
     )
     plot_core_counts(
         core_w,
@@ -784,7 +1121,7 @@ def main() -> None:
         y_edges,
         ant_w,
         ant_n,
-        os.path.join(args.out_dir, "core_counts_total_and_triggered.png"),
+        os.path.join(out_dir, "TE-core_counts_total_and_triggered.png"),
     )
     plot_unweighted_error_map(
         core_w,
@@ -794,7 +1131,7 @@ def main() -> None:
         y_edges,
         ant_w,
         ant_n,
-        os.path.join(args.out_dir, "core_trigger_efficiency_error_all.png"),
+        os.path.join(out_dir, "TE-core_trigger_efficiency_error_all.png"),
     )
     plot_weighted_efficiency_and_error(
         core_w,
@@ -805,7 +1142,7 @@ def main() -> None:
         y_edges,
         ant_w,
         ant_n,
-        os.path.join(args.out_dir, "core_trigger_efficiency_weighted_all.png"),
+        os.path.join(out_dir, "TE-core_trigger_efficiency_weighted_all.png"),
     )
     plot_effective_area(
         triggered,
@@ -814,7 +1151,31 @@ def main() -> None:
         shower_weight,
         event_id,
         area_km2,
-        os.path.join(args.out_dir, "effective_area_vs_energy.png"),
+        os.path.join(out_dir, "TE-effective_area_vs_energy.png"),
+    )
+    rate_e, rate_z, rate_yr = load_event_rates(args.db)
+    plot_expected_events_3months(
+        rate_e,
+        rate_z,
+        rate_yr,
+        os.path.join(out_dir, "TE-expected_events_3months.png"),
+    )
+    plot_expected_events_3months_grid(
+        rate_e,
+        rate_z,
+        rate_yr,
+        os.path.join(out_dir, "TE-expected_events_3months_grid.png"),
+    )
+    hex_data = load_hex_and_natural_cores(args.db)
+    plot_expected_events_vs_hex_radius(
+        hex_data,
+        os.path.join(out_dir, "TE-expected_events_3months_vs_hex_radius.png"),
+        n_bins=10,
+    )
+    plot_exposure_vs_hex_radius(
+        hex_data,
+        os.path.join(out_dir, "TE-exposure_vs_hex_radius.png"),
+        n_bins=10,
     )
 
 

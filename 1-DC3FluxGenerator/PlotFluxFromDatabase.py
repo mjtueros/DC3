@@ -12,10 +12,13 @@
 #   python3 PlotFluxFromDatabase.py <database.sqlite> [output folder]
 #
 # Without an output folder the plots are shown on screen one at a time, as in
-# the FluxGenerator: close each one to see the next. With an output folder,
-# each plot is saved there as a PNG file named after it (ZenithDistribution.png,
-# ZenithDistributionLog.png, AzimuthDistribution.png, LogEnergyDistribution.png,
-# EnergyDistribution.png), which also works on machines without a display.
+# the FluxGenerator: close each one to see the next, and each plot is also
+# saved in the 'figures' subdirectory next to the database with a '1-' prefix
+# (1-ZenithDistribution.png, 1-ZenithDistributionLog.png,
+# 1-AzimuthDistribution.png, 1-LogEnergyDistribution.png,
+# 1-EnergyDistribution.png). With an output folder, each plot is saved there
+# with the same '1-' prefix without displaying windows, which also works on
+# machines without a display.
 #
 # Example from the repository root:
 #   python3 1-DC3FluxGenerator/PlotFluxFromDatabase.py ExampleFlux.sqlite
@@ -63,13 +66,19 @@ def read_flux_fields(db_path):
         missing = [field for field in fields if field not in columns]
         if missing:
             raise ValueError(f"its {table} table is missing the column(s) {', '.join(missing)}")
-        rows = conn.execute(f"SELECT {', '.join(fields)} FROM {table}").fetchall()
+        has_nat = "NaturalWeight" in columns
+        select_fields = fields + (["NaturalWeight"] if has_nat else [])
+        rows = conn.execute(f"SELECT {', '.join(select_fields)} FROM {table}").fetchall()
     finally:
         conn.close()
 
-    complete = [row for row in rows if None not in row]
-    values = np.array(complete, dtype=float).reshape(-1, len(fields))
-    return values[:, 0], values[:, 1], values[:, 2] * to_gev, len(rows) - len(complete)
+    complete = [row for row in rows if None not in row[:3]]
+    values = np.array([row[:3] for row in complete], dtype=float).reshape(-1, 3)
+    if has_nat and complete and all(row[3] is not None for row in complete):
+        nat_w = np.array([row[3] for row in complete], dtype=float)
+    else:
+        nat_w = None
+    return values[:, 0], values[:, 1], values[:, 2] * to_gev, nat_w, len(rows) - len(complete)
 
 
 def main():
@@ -88,7 +97,7 @@ def main():
         sys.exit(1)
 
     try:
-        zenith, azimuth, energy, n_skipped = read_flux_fields(db_path)
+        zenith, azimuth, energy, nat_w, n_skipped = read_flux_fields(db_path)
     except (ValueError, sqlite3.DatabaseError) as exc:
         print(f"ERROR: Cannot read flux showers from '{db_path}': {exc}")
         sys.exit(1)
@@ -101,11 +110,18 @@ def main():
     print(f"Read {len(zenith)} showers from '{db_path}'.")
 
     if output_dir:
-        figures = plot_flux_distributions(zenith, azimuth, energy, save_dir=output_dir)
+        figures = plot_flux_distributions(
+            zenith, azimuth, energy, save_dir=output_dir, filename_prefix="1-", natural_weight=nat_w
+        )
         for name in figures:
-            print(f"Saved {os.path.join(output_dir, name + '.png')}")
+            print(f"Saved {os.path.join(output_dir, '1-' + name + '.png')}")
     else:
-        plot_flux_distributions(zenith, azimuth, energy, show=True)
+        figures_dir = os.path.join(os.path.dirname(os.path.abspath(db_path)), "figures")
+        figures = plot_flux_distributions(
+            zenith, azimuth, energy, show=True, save_dir=figures_dir, filename_prefix="1-", natural_weight=nat_w
+        )
+        for name in figures:
+            print(f"Saved {os.path.join(figures_dir, '1-' + name + '.png')}")
 
 
 if __name__ == "__main__":

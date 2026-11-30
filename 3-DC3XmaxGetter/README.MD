@@ -27,14 +27,30 @@ If `OutputFile` already exists, the XmaxGetter asks before computing anything:
 
 The answer is read from the standard input, so it can also be piped in; with nothing to read (e.g. a batch job without input) the XmaxGetter exits.
 
+## Plots
+
+With `show_plots = True`, `SimpleXmaxGetter.py` displays the $X_{\max}$ distance/altitude vs.\ zenith plot (in `Dummy` mode) before processing, and the binned $X_{\max}$ vs.\ energy and non-electromagnetic fraction vs.\ energy plots after processing. Once processing succeeds (for both `show_plots = True` and `show_plots = False`), it saves the plots to the `figures/` subdirectory next to `OutputFile` with a `3-` prefix:
+
+- `3-XmaxDistanceVsZenith.png` (`Dummy` mode)
+- `3-XmaxVsEnergy.png`
+- `3-NonEmFractionVsEnergy.png`
+
+You can also regenerate `3-XmaxVsEnergy.png` from any database with `Xmax_g_cm2` using `SimpleXmaxPlot.py`:
+
+```bash
+python3 3-DC3XmaxGetter/SimpleXmaxPlot.py <DatabaseWithXmax.sqlite> [output.png]
+```
+
 ---
 
 ## Core Physics Concepts
 
-### 1. The Elongation Rate ($D_{10}$) & Xmax
-The depth of shower maximum ($X_{\max}$) scales with the logarithm of the primary particle's energy. The model implements:
-* **Proton/Iron pure models**: Based on EPOS-LHC/Sibyll parametrizations (~58 g/cm²/decade).
-* **Auger "Broken Line" Mixed model**: Phenomenological fit to Pierre Auger Observatory data, accounting for the transition from light to heavy cosmic rays around $10^{18.3}$ eV.
+### 1. The Elongation Rate & Xmax (Dummy Mode)
+In `Dummy` mode, slant depth of shower maximum ($X_{\max}$) uses the RadioMorphing2 / Sibyll 2.3 parameterization (Chiche et al., *Astropart. Phys.* 184 (2027) 103291, `XmaxAndAtmosphere.xmax_param`):
+* **Proton**: $\langle X_{\max}\rangle = 57.4 \log_{10}(E_{\mathrm{TeV}}) + 421.9\;\mathrm{g/cm^2}$, with Gaussian fluctuations $\sigma = 66.5 + 2.84\,E_{\mathrm{EeV}}^{-0.48}\;\mathrm{g/cm^2}$ (when `fluctuations = True`, default).
+* **Iron**: $\langle X_{\max}\rangle = 65.2 \log_{10}(E_{\mathrm{TeV}}) + 270.6\;\mathrm{g/cm^2}$, with Gaussian fluctuations $\sigma = 20.9 + 3.67\,E_{\mathrm{EeV}}^{-0.21}\;\mathrm{g/cm^2}$ (when `fluctuations = True`, default).
+
+The electromagnetic energy fraction (`EmFraction`) in `Dummy` mode is estimated from the Heitler-Matthews model (Matthews, *Astropart. Phys.* 22 (2005) 387–397): $f_{\mathrm{EM}} = 1 - (E / (A \cdot 20\,\mathrm{GeV}))^{-0.15}$ ($A = 1$ for Proton, $56$ for Iron), with empirical Gaussian fluctuations ($\sigma = 0.035$ for Proton, $\sigma = 0.012$ for Iron, clipped to $[0, 1]$) controlled by `fluctuations` (and reproducible via `XmaxSeed`).
 
 ### 2. The Linsley 5-Layer Atmosphere
 To model atmospheric density along the track, the tool uses the standard Linsley parameterization. It models the atmosphere as 5 piecewise shells (Troposphere, Stratosphere, etc.), each with a distinct scale height and density profile.

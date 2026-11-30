@@ -140,7 +140,7 @@ def plot_library_usage(library_usage, out_dir):
         ax.text(c, i, f" {c}", va="center", fontsize=6.5)
 
     plt.tight_layout()
-    out_path = os.path.join(out_dir, "rm_library_file_usage.png")
+    out_path = os.path.join(out_dir, "RM-library_file_usage.png")
     fig.savefig(out_path, dpi=150)
     plt.close(fig)
     print(f"Saved {out_path}")
@@ -176,7 +176,7 @@ def plot_amplitude_histogram(amplitudes, out_dir, threshold):
         ax.legend(title=f"Sub-threshold: {n_below}/{len(amplitudes)} ({pct_below:.1f}%)")
 
     plt.tight_layout()
-    out_path = os.path.join(out_dir, "rm_amplitude_histogram.png")
+    out_path = os.path.join(out_dir, "RM-amplitude_histogram.png")
     fig.savefig(out_path, dpi=150)
     plt.close(fig)
     print(f"Saved {out_path}")
@@ -206,7 +206,7 @@ def plot_call_summary(calls, out_dir):
     ax2.grid(True, linestyle="--", alpha=0.35)
 
     plt.tight_layout()
-    out_path = os.path.join(out_dir, "rm_call_summary.png")
+    out_path = os.path.join(out_dir, "RM-call_summary.png")
     fig.savefig(out_path, dpi=150)
     plt.close(fig)
     print(f"Saved {out_path}")
@@ -225,7 +225,7 @@ def main():
     parser.add_argument(
         "--out-dir",
         default=None,
-        help="Directory for output plots (defaults to the directory of --stats-db).",
+        help="Directory for output plots (defaults to the 'figures' subdirectory next to --stats-db).",
     )
     parser.add_argument(
         "--threshold",
@@ -235,7 +235,7 @@ def main():
     )
     args = parser.parse_args()
 
-    out_dir = args.out_dir or os.path.dirname(os.path.abspath(args.stats_db))
+    out_dir = args.out_dir or os.path.join(os.path.dirname(os.path.abspath(args.stats_db)), "figures")
     os.makedirs(out_dir, exist_ok=True)
 
     library_usage, calls, amplitudes = load_stats(args.stats_db)

@@ -23,7 +23,7 @@ If the output file already exists, the generator asks before drawing anything: `
 
 ## Plots
 
-With `show_plots = True`, the generator shows five plots of the new showers before writing them, one at a time: zenith angle, log10(1/cos(zenith)), azimuth, log10(energy) and energy. The zenith is drawn uniformly in log10(1/cos(zenith)) and the energy uniformly in log10(energy), so those two histograms should be flat. Close each plot to see the next, then press Enter to write the database.
+With `show_plots = True`, the generator shows five plots of the new showers before writing them, one at a time: zenith angle, log10(1/cos(zenith)), azimuth, log10(energy) and energy. The zenith is drawn uniformly in log10(1/cos(zenith)) and the energy uniformly in log10(energy), so those two histograms should be flat. Close each plot to see the next, then press Enter to write the database. Once generation proceeds (after pressing Enter when `show_plots = True`, or automatically when `show_plots = False`), the five plots are saved to the `figures/` subdirectory next to `OutputFileName` with a `1-` prefix (`1-ZenithDistribution.png`, `1-ZenithDistributionLog.png`, `1-AzimuthDistribution.png`, `1-LogEnergyDistribution.png`, and `1-EnergyDistribution.png`).
 
 The plots are made by `plot_flux_distributions()` in `FluxPlots.py`. It takes plain arrays of the database fields (`Zenith_Deg`, `Azimuth_Deg`, `Energy_GeV`), so the same plots can be made from any saved database, including those written by the XmaxGetter:
 
@@ -36,7 +36,7 @@ python3 PlotFluxFromDatabase.py <database.sqlite> [output folder]
 python3 1-DC3FluxGenerator/PlotFluxFromDatabase.py ExampleFlux.sqlite
 ```
 
-Without an output folder the plots are shown on screen, one at a time as in the generator. With one, each plot is saved there as a PNG file named after it: `ZenithDistribution.png`, `ZenithDistributionLog.png`, `AzimuthDistribution.png`, `LogEnergyDistribution.png` and `EnergyDistribution.png`.
+Without an output folder the plots are shown on screen, one at a time as in the generator, and also saved to the `figures/` subdirectory next to `<database.sqlite>` with the `1-` prefix (`1-ZenithDistribution.png`, `1-ZenithDistributionLog.png`, `1-AzimuthDistribution.png`, `1-LogEnergyDistribution.png`, and `1-EnergyDistribution.png`). With an output folder, each plot is saved there with the same `1-` prefix without displaying windows.
 
 ## Natural weights
 
