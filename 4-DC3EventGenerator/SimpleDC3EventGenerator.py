@@ -442,14 +442,12 @@ def main():
     
     show_plots = sec.getboolean("show_plots", fallback=False)
     EventSeed = sec.getint("EventSeed", fallback=np.random.randint(0, 2**31))
-    # Arsène's pulse emulator (pulse_emulator/README.md), off unless asked for. It runs in the Python of the environment it is
-    # installed in (torch, scikit-learn 1.3): by default the one running this script, otherwise give its full path.
-    use_pulse_emulator = sec.getboolean("use_pulse_emulator", fallback=False)
-    pulse_emulator_python = sec.get("pulse_emulator_python", fallback=sys.executable)
 
     np.random.seed(EventSeed)
 
     Interpolator = sec.get("Interpolator", fallback="select_cone")
+    if Interpolator == "Arsene":
+        Interpolator = "ArseneEmulator"
     RadioMorphingPath = sec.get("PathToRadioMorphingInstallation")
     threshold = sec.getfloat("threshold", fallback=12.0)
     n_workers = sec.getint("n_workers", fallback=1)
@@ -474,7 +472,7 @@ def main():
         print(f"ERROR: Unknown value for save_traces: '{save_traces_raw}'. Use True, False, 'all', 'nonzero', or 'triggered'.")
         sys.exit(1)
 
-    if save_traces and Interpolator not in ("RadioMorphing", "RadioMorphing2"):
+    if save_traces and Interpolator not in ("RadioMorphing", "RadioMorphing2", "ArseneEmulator"):
         print(f"WARNING: save_traces is enabled but Interpolator is '{Interpolator}', which does not produce waveforms. Disabling save_traces.")
         save_traces = False
 
@@ -495,7 +493,7 @@ def main():
     print(f"Reuse Factor:    {reuse}")
     print(f"Distance Range:  [{dist_min}, {dist_max}] km")
     print(f"Show Plots:      {show_plots}")
-    if Interpolator in ("RadioMorphing", "RadioMorphing2"):
+    if Interpolator in ("RadioMorphing", "RadioMorphing2", "ArseneEmulator"):
         print(f"Interpolator:    {Interpolator} (Threshold: {threshold} uV/m, Save Traces: {save_traces}, Workers: {n_workers})")
     else:
         print(f"Interpolator:    select_cone")
@@ -503,6 +501,8 @@ def main():
 
     rm2_library = None
     rm2_pool = None
+    arsene_emulator = None
+    arsene_mod = None
     if Interpolator == "RadioMorphing2":
         if n_workers > 1:
             os.environ["OMP_NUM_THREADS"] = "1"
@@ -518,6 +518,25 @@ def main():
         t_init_start = time.perf_counter()
         rm2_library = rmi2.InitInterpolator(LibraryPath=lib_path, trace_mode=trace_mode)
         print(f"RadioMorphing2 initialized ({rm2_library['n_planes']} planes, mode='{trace_mode}') in {time.perf_counter() - t_init_start:.2f} s.")
+    elif Interpolator == "ArseneEmulator":
+        import ArseneInterpolator.AntennaInterpolator2 as arsene_mod
+
+        model_path = sec.get("PathToArseneModel", fallback=None)
+        if model_path:
+            model_path = utils.resolve_ini_path(config_file, model_path)
+        model_subdir = sec.get("ArseneModelSubdir", fallback="moriond")
+        pulse_emulator_python = sec.get("pulse_emulator_python", fallback=None)
+        if pulse_emulator_python:
+            pulse_emulator_python = utils.resolve_ini_path(config_file, pulse_emulator_python)
+        t_init_start = time.perf_counter()
+        arsene_emulator = arsene_mod.InitInterpolator(
+            ModelPath=model_path,
+            model_subdir=model_subdir,
+            trace_mode="efield",
+            python_executable=pulse_emulator_python,
+        )
+        interp_py = pulse_emulator_python or sys.executable
+        print(f"ArseneEmulator initialized (model='{arsene_emulator['model_dir']}', python='{interp_py}') in {time.perf_counter() - t_init_start:.2f} s.")
 
     if not os.path.isfile(showers_db):
         print(
@@ -659,12 +678,12 @@ def main():
         original_weight = float(row['ShowerWeight'])
         primary = str(row["PrimaryType"])
 
-        ######## get the electromagnetic energy of the shower, # this needs to be changed but I want it working for now for the emulator (I don’t think it’s available yet)
-        try:
-            E_em_GeV = float(row['Energy_EM_GeV'])
-        except IndexError:
-            E_em_GeV = energy_GeV 
-        ########
+        if "EmFraction" in row.keys() and row["EmFraction"] is not None:
+            E_em_GeV = energy_GeV * float(row["EmFraction"])
+        elif "Energy_EM_GeV" in row.keys() and row["Energy_EM_GeV"] is not None:
+            E_em_GeV = float(row["Energy_EM_GeV"])
+        else:
+            E_em_GeV = energy_GeV
 
         # Showers per km^2 per year (see the FluxGenerator); empty in databases without it, e.g. rebuilt from a library
         natural_weight = row['NaturalWeight'] if 'NaturalWeight' in row.keys() else None
@@ -767,10 +786,10 @@ def main():
                     # Core and antennas are both in the site CS, so Xmax is too.
                     xmax_try = core_try + (xmax_dist_km * 1000.0 * k_vector)
 
-                    if Interpolator in ("RadioMorphing", "RadioMorphing2"):
+                    if Interpolator in ("RadioMorphing", "RadioMorphing2", "ArseneEmulator"):
                         site_altitude = 1231
 
-                        # RadioMorphing expects antenna position X Y centered on core position at ground level, and Z as ASL
+                        # Interpolators expect antenna position X Y centered on core position at ground level, and Z as ASL
                         ant_pos_shifted = np.copy(ant_pos)
                         ant_pos_shifted[:, 0] -= core_try[0]
                         ant_pos_shifted[:, 1] -= core_try[1]
@@ -784,6 +803,10 @@ def main():
                             Traces = rmi.AntennaInterpolator(RadioMorphingPath, primary, energy_EeV, zenith, azimuth, site_altitude, False, ant_pos_shifted)
                             AntennaIds = list(range(len(ant_pos)))
                             trig_try, amp_try, time_try = rmi.TriggeredAntennas(Traces, AntennaIds, threshold, Filter = False, Lowcut = 30e6, Highcut = 80e6, fs = 2e9)
+                        elif Interpolator == "ArseneEmulator":
+                            Traces = arsene_mod.AntennaInterpolator(arsene_emulator, primary, energy_EeV, zenith, azimuth, site_altitude, False, ant_pos_shifted, XmaxDistance_km=xmax_dist_km, E_em_GeV=E_em_GeV)
+                            AntennaIds = list(range(len(ant_pos)))
+                            trig_try, amp_try, time_try = arsene_mod.TriggeredAntennas(Traces, AntennaIds, threshold, Filter=False, Lowcut=30e6, Highcut=80e6, fs=500e6)
                         else:
                             res = rmi2.AntennaInterpolator(rm2_library, primary, energy_EeV, zenith, azimuth, site_altitude, False, ant_pos_shifted, XmaxDistance_km=xmax_dist_km, return_stats=save_RM_stats)
                             if save_RM_stats:
@@ -816,7 +839,7 @@ def main():
                         n_triggers += 1
                         if first_trigger is None:
                             first_trigger = (core_try, xmax_try, trig_try, amp_try, time_try)
-                            if save_traces and Interpolator in ("RadioMorphing", "RadioMorphing2"):
+                            if save_traces and Interpolator in ("RadioMorphing", "RadioMorphing2", "ArseneEmulator"):
                                 first_traces = Traces.copy()
 
             # Keep the first core that triggered: the cores are drawn uniformly, so it is a uniform draw from the

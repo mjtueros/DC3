@@ -34,6 +34,8 @@ env_312/
 # External RadioMorphing repositories
 /4-DC3EventGenerator/RadioMorphinInterpolator/RadioMorphing/
 /4-DC3EventGenerator/RadioMorphinInterpolator/RadioMorphing2/
+/4-DC3EventGenerator/ArseneInterpolator/pulse_emulator/
+/4-DC3EventGenerator/ArseneInterpolator/DU_response_computation/
 
 # Legacy RM1 debug library backup
 /DebugLibraryZHAires_RM1/
