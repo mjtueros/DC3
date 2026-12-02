@@ -30,7 +30,26 @@ To regenerate the Showers and their input files, you will have to have ZHAireS p
 
 For your comfort, if you want to copy only the sry files needed for step 3, you can do 
 
+```bash
 rsync -avm --include="*/" --include="*.sry" --exclude="*" /path/to/source_library/ /path/to/destination/
 rsync -avm --include="*/" --include="*.sry" --exclude="*" /home/mjtueros/GRAND/DC3/DEBUGLibrary/Outbox/ ./DEBUGShowerLibrary/
+```
+
+## Voltage and ADC Traces (Antenna + RF-Chain Response)
+
+To generate simulated voltage (`a*.voltage.trace`, in $\mu\mathrm{V}$) and ADC (`a*.adc.trace`, in ADC counts) files from the ZHAireS E-field traces in `DEBUGEventLibrary/`:
+
+```bash
+python3 ../4-DC3EventGenerator/AntennaResponse.py ./DEBUGEventLibrary
+```
+
+You can then run `SimpleDC3EventGenerator.py` in `Voltage` or `ADC` mode using the dedicated configs (`threshold = 7141.11` $\mu\mathrm{V}$ is the voltage equivalent of `65` ADC counts for $\pm 0.9\,\mathrm{V}$ / 8192):
+
+```bash
+python3 ../4-DC3EventGenerator/SimpleDC3EventGenerator.py DEBUG_dc3_config_ZHAireS_Voltage.ini
+python3 ../4-DC3EventGenerator/SimpleDC3EventGenerator.py DEBUG_dc3_config_ZHAireS_ADC.ini
+```
+
+Both `SimpleEventTraceViewer.py` and `SimpleEventViewer.py` automatically detect `TraceMode` from `RunSettings` and load `a*.trace`, `a*.voltage.trace`, or `a*.adc.trace` accordingly.
 
 

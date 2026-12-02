@@ -53,11 +53,13 @@ def cone_ground_intersection(xmax, core, cone_angle_deg, num_pts=361):
     return cone_n, cone_w, is_closed
 
 
-def load_simulated_trace(sim_dir, event_name, shower_name, ant_id):
+def load_simulated_trace(sim_dir, event_name, shower_name, ant_id, trace_mode="efield"):
     """
     Loads the simulated trace for ant_id from the simulated events directory (e.g. ZHAireS library).
     Matches event folder by event_name or shower_name, parses antpos.dat to find the trace file index,
-    and returns (t, Ex, Ey, Ez) as numpy arrays, or None if not found.
+    and returns (t, c0, c1, c2) as numpy arrays, or None if not found.
+    ``trace_mode`` selects ``a{idx}.trace`` (efield), ``a{idx}.voltage.trace`` (voltage),
+    or ``a{idx}.adc.trace`` (adc).
     """
     if not sim_dir or not os.path.isdir(sim_dir):
         return None
@@ -95,7 +97,13 @@ def load_simulated_trace(sim_dir, event_name, shower_name, ant_id):
     if trace_idx is None:
         return None
 
-    trace_file = os.path.join(event_folder, f"a{trace_idx}.trace")
+    mode_l = (trace_mode or "efield").strip().lower()
+    if mode_l == "voltage":
+        trace_file = os.path.join(event_folder, f"a{trace_idx}.voltage.trace")
+    elif mode_l == "adc":
+        trace_file = os.path.join(event_folder, f"a{trace_idx}.adc.trace")
+    else:
+        trace_file = os.path.join(event_folder, f"a{trace_idx}.trace")
     if not os.path.isfile(trace_file):
         return None
 
@@ -109,7 +117,7 @@ def load_simulated_trace(sim_dir, event_name, shower_name, ant_id):
     return None
 
 
-def plot_trace_comparison(trace_fig, ev_name, selected_antennas, interp_label="RM"):
+def plot_trace_comparison(trace_fig, ev_name, selected_antennas, interp_label="RM", trace_mode="efield"):
     """
     Plots interpolated vs simulated traces for all selected antennas on trace_fig:
     left column in absolute time (ns), right column in time relative to trace start (ns).
@@ -127,7 +135,16 @@ def plot_trace_comparison(trace_fig, ev_name, selected_antennas, interp_label="R
     colors = plt.rcParams['axes.prop_cycle'].by_key()['color']
     axs = trace_fig.subplots(3, 2, sharex='col', sharey='row')
 
-    pol_names = ["Ex", "Ey", "Ez"]
+    mode_l = (trace_mode or "efield").strip().lower()
+    if mode_l == "voltage":
+        pol_names = ["V_SN", "V_EW", "V_Z"]
+        unit = "µV"
+    elif mode_l == "adc":
+        pol_names = ["ADC_SN", "ADC_EW", "ADC_Z"]
+        unit = "ADC"
+    else:
+        pol_names = ["Ex", "Ey", "Ez"]
+        unit = "µV/m"
     for idx_ant, (ant_id, info) in enumerate(selected_antennas.items()):
         col = colors[idx_ant % len(colors)]
         interp_data = info["interp"]
@@ -152,7 +169,7 @@ def plot_trace_comparison(trace_fig, ev_name, selected_antennas, interp_label="R
                 axs[i, 1].plot(t_sim_rel, s, color=col, lw=lw, linestyle='--', alpha=alpha, label=lbl)
 
     for i, pname in enumerate(pol_names):
-        axs[i, 0].set_ylabel(f"{pname} (µV/m)", fontsize=10)
+        axs[i, 0].set_ylabel(f"{pname} ({unit})", fontsize=10)
         axs[i, 0].grid(True, linestyle="--", alpha=0.5)
         axs[i, 1].grid(True, linestyle="--", alpha=0.5)
 
@@ -230,6 +247,8 @@ def view_events_interactively(db_path, sim_dir=None):
 
     rs_map = dict(cursor.execute("SELECT Name, Value FROM RunSettings").fetchall())
     interpolator_label = rs_map.get("Interpolator", "RM")
+    trace_mode = rs_map.get("TraceMode") or rs_map.get("RadioMorphing2TraceMode") or rs_map.get("ArseneTraceMode") or "efield"
+    trace_mode = trace_mode.strip().lower()
     hex_size = float(rs_map["hex_size"]) if "hex_size" in rs_map else None
     hex_inner = float(rs_map.get("hex_inner", 0.0))
     center_n = float(rs_map.get("center_n", 0.0))
@@ -478,7 +497,7 @@ def view_events_interactively(db_path, sim_dir=None):
                 selected_antennas.clear()
                 _update_selected_markers()
                 if trace_fig is not None and plt.fignum_exists(trace_fig.number):
-                    plot_trace_comparison(trace_fig, ev_name, selected_antennas, interp_label=interpolator_label)
+                    plot_trace_comparison(trace_fig, ev_name, selected_antennas, interp_label=interpolator_label, trace_mode=trace_mode)
                 return
 
             # Compute pixel distance to all antennas
@@ -519,11 +538,11 @@ def view_events_interactively(db_path, sim_dir=None):
 
                     sim_data = None
                     if sim_dir:
-                        sim_data = load_simulated_trace(sim_dir, ev_name, shower_name, clicked_id)
+                        sim_data = load_simulated_trace(sim_dir, ev_name, shower_name, clicked_id, trace_mode=trace_mode)
                         if sim_data:
-                            print(f"  [Info] Loaded true simulated trace for Antenna {clicked_id} from {sim_dir}.")
+                            print(f"  [Info] Loaded true {trace_mode} simulated trace for Antenna {clicked_id} from {sim_dir}.")
                         else:
-                            print(f"  [Info] No simulated trace found in {sim_dir} for Antenna {clicked_id}.")
+                            print(f"  [Info] No {trace_mode} simulated trace found in {sim_dir} for Antenna {clicked_id}.")
 
                     selected_antennas[key_id] = {
                         "pos": clicked_pos,
@@ -538,7 +557,7 @@ def view_events_interactively(db_path, sim_dir=None):
                 if trace_fig is None or not plt.fignum_exists(trace_fig.number):
                     trace_fig = plt.figure(figsize=(12, 7.5))
                     trace_key_cid = trace_fig.canvas.mpl_connect('key_press_event', handle_key)
-                plot_trace_comparison(trace_fig, ev_name, selected_antennas, interp_label=interpolator_label)
+                plot_trace_comparison(trace_fig, ev_name, selected_antennas, interp_label=interpolator_label, trace_mode=trace_mode)
                 trace_fig.canvas.draw_idle()
 
         cid = fig.canvas.mpl_connect('button_press_event', handle_click)

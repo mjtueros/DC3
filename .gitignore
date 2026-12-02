@@ -31,11 +31,16 @@ env_312/
 # Ignore modified database
 *.sqlite
 
+# Ignore local benchmark runs
+/Benchmark/
+
 # External RadioMorphing repositories
 /4-DC3EventGenerator/RadioMorphinInterpolator/RadioMorphing/
 /4-DC3EventGenerator/RadioMorphinInterpolator/RadioMorphing2/
 /4-DC3EventGenerator/ArseneInterpolator/pulse_emulator/
 /4-DC3EventGenerator/ArseneInterpolator/DU_response_computation/
+/4-DC3EventGenerator/ArseneInterpolator/models/antenna/electronics2/
+/4-DC3EventGenerator/ArseneInterpolator/models/antenna/*.npz
 
 # Legacy RM1 debug library backup
 /DebugLibraryZHAires_RM1/

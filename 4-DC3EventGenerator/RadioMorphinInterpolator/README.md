@@ -16,7 +16,7 @@ This module provides the interface between the DC3 Event Generator and **RadioMo
 - **Analysis & Validation Tools** (DC3):
   - `AnalyzeRMStats.py`: Summarizes and plots `*_RMStats.sqlite` (`save_RM_stats = True`) — interpolated trace counts, inner-ring exceptions, reference library file usage, and peak amplitude distributions.
   - `../EventDatabaseAnalysis/CompareEstimatedvsZHAireS.py`: Compares `TriggeredEvents.sqlite` (`AntennaTraces`) against ZHAireS simulations (peak residuals, trigger efficiency, and misclassification vs. threshold).
-  - `../InternalConsistencyRM2.py`: Evaluates `RadioMorphing2` internal consistency against the extra random antennas (`A160+` / `A176+`) in the reference planes.
+  - `InternalConsistencyRM2.py`: Evaluates `RadioMorphing2` internal consistency against the extra random antennas (`A160+` / `A176+`) in the reference planes.
 - **`AntennaInterpolator.py`** (DC3, **Legacy — Not Recommended**): File-based subprocess wrapper for an external RM1 installation (see [Legacy RadioMorphing (RM1)](#legacy-radiomorphing-rm1--deprecated--not-recommended) at the end).
 
 ## Installing `RadioMorphing2` (Recommended)

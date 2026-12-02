@@ -6,7 +6,19 @@ import glob
 import subprocess
 from scipy.signal import butter, lfilter
 
-def AntennaInterpolator(RadioMorphingPath, Primary, Energy, Zenith, Azimuth, Altitude, Fluctuations, AntennaPositions):
+def AntennaInterpolator(
+    RadioMorphingPath,
+    Primary,
+    Energy,
+    Zenith,
+    Azimuth,
+    Altitude,
+    Fluctuations,
+    AntennaPositions,
+    trace_mode="efield",
+    rf_chain=None,
+    XmaxDistance_km=None,
+):
     """
     Performs RadioMorphing interpolation with given parameters and antenna positions and returns an array of traces for each antenna.
     
@@ -110,7 +122,42 @@ def AntennaInterpolator(RadioMorphingPath, Primary, Energy, Zenith, Azimuth, Alt
         
         IndividualTraces.append([t, Ex, Ey, Ez])
         
-    return np.array(IndividualTraces)
+    traces_ef = np.array(IndividualTraces)
+    mode_l = (trace_mode or "efield").strip().lower()
+    if mode_l not in ("voltage", "adc"):
+        return traces_ef
+
+    if XmaxDistance_km is None:
+        raise ValueError("XmaxDistance_km must be provided for RadioMorphing1 voltage/adc mode.")
+
+    parent_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if parent_dir not in sys.path:
+        sys.path.insert(0, parent_dir)
+    from AntennaResponse import apply_antenna_response, init_antenna_response
+
+    if rf_chain is None:
+        rf_chain = init_antenna_response(
+            input_sampling_freq_hz=2e9, out_sampling_freq_hz=5e8, duration_s=2.048e-6
+        )
+
+    zen_rad = np.radians(float(Zenith))
+    az_rad = np.radians(float(Azimuth))
+    k_vec = np.array(
+        [np.sin(zen_rad) * np.cos(az_rad), np.sin(zen_rad) * np.sin(az_rad), np.cos(zen_rad)],
+        dtype=float,
+    )
+    xmax_pos = np.array([0.0, 0.0, float(Altitude)], dtype=float) + float(XmaxDistance_km) * 1000.0 * k_vec
+    vout = apply_antenna_response(rf_chain, traces_ef[:, 1:, :], AntennaPositions, xmax_pos, mode=mode_l)
+    n_keep = max(
+        1,
+        min(
+            vout.shape[-1],
+            int(round(traces_ef.shape[-1] * rf_chain["out_sampling_freq"] / rf_chain["input_sampling_freq"])),
+        ),
+    )
+    dt_out_ns = 1e9 / rf_chain["out_sampling_freq"]
+    t_out = traces_ef[:, 0, 0:1] + np.arange(n_keep, dtype=float)[None, :] * dt_out_ns
+    return np.concatenate([t_out[:, None, :], vout[:, :, :n_keep]], axis=1)
 
 
 def ButterFilter(Trace, Lowcut = 30e6, Highcut = 200e6, fs = 2e9):

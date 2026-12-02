@@ -27,6 +27,65 @@ import RadioMorphinInterpolator.AntennaInterpolator2 as rmi2
 _MP_RM2_LIB = None
 _MP_ANT_POS = None
 
+# Per-process state for ArseneEmulator workers
+_MP_ARSENE_MOD = None
+_MP_ARSENE_EM = None
+
+
+def _arsene_worker_init(model_path, model_subdir, trace_mode, pulse_emulator_python):
+    """Initialize one ArseneEmulator instance per worker process."""
+    global _MP_ARSENE_MOD, _MP_ARSENE_EM
+    import ArseneInterpolator.AntennaInterpolator2 as arsene_mod
+
+    _MP_ARSENE_MOD = arsene_mod
+    _MP_ARSENE_EM = arsene_mod.InitInterpolator(
+        ModelPath=model_path,
+        model_subdir=model_subdir,
+        trace_mode=trace_mode,
+        python_executable=pulse_emulator_python,
+    )
+
+
+def _arsene_worker(task):
+    """Worker function for parallel ArseneEmulator core evaluation."""
+    (
+        core_idx,
+        core_try,
+        primary,
+        energy_EeV,
+        e_em_GeV,
+        zenith,
+        azimuth,
+        site_altitude,
+        xmax_dist_km,
+        threshold,
+        min_trigger,
+        return_traces,
+    ) = task
+    ant_pos_shifted = np.copy(_MP_ANT_POS)
+    ant_pos_shifted[:, 0] -= core_try[0]
+    ant_pos_shifted[:, 1] -= core_try[1]
+    ant_pos_shifted[:, 2] += site_altitude
+
+    traces = _MP_ARSENE_MOD.AntennaInterpolator(
+        _MP_ARSENE_EM,
+        primary,
+        energy_EeV,
+        zenith,
+        azimuth,
+        site_altitude,
+        False,
+        ant_pos_shifted,
+        XmaxDistance_km=xmax_dist_km,
+        E_em_GeV=e_em_GeV,
+    )
+    ant_ids = list(range(len(_MP_ANT_POS)))
+    trig_try, amp_try, time_try = _MP_ARSENE_MOD.TriggeredAntennas(
+        traces, ant_ids, threshold, Filter=False, Lowcut=30e6, Highcut=80e6, fs=500e6
+    )
+    kept_traces = traces if (return_traces and len(trig_try) >= min_trigger) else None
+    return core_idx, trig_try, amp_try, time_try, kept_traces
+
 
 def _rm2_worker(task):
     """Worker function for parallel RadioMorphing2 core evaluation."""
@@ -65,8 +124,9 @@ def _rm2_worker(task):
         traces, rm_stats = res, None
 
     ant_ids = list(range(len(_MP_ANT_POS)))
+    fs_hz = 500e6 if _MP_RM2_LIB.get("_dc3_trace_mode") in ("voltage", "adc") else 2e9
     trig_try, amp_try, time_try = rmi2.TriggeredAntennas(
-        traces, ant_ids, threshold, Filter=False, Lowcut=30e6, Highcut=80e6, fs=2e9
+        traces, ant_ids, threshold, Filter=False, Lowcut=30e6, Highcut=80e6, fs=fs_hz
     )
     return core_idx, trig_try, amp_try, time_try, rm_stats
 
@@ -448,6 +508,19 @@ def main():
     Interpolator = sec.get("Interpolator", fallback="select_cone")
     if Interpolator == "Arsene":
         Interpolator = "ArseneEmulator"
+    trace_mode_raw = sec.get("TraceMode", fallback=None)
+    if trace_mode_raw is None:
+        if Interpolator == "RadioMorphing2":
+            trace_mode_raw = sec.get("RadioMorphing2TraceMode", fallback="efield")
+        elif Interpolator == "ArseneEmulator":
+            trace_mode_raw = sec.get("ArseneTraceMode", fallback="efield")
+        else:
+            trace_mode_raw = "efield"
+    trace_mode = trace_mode_raw.strip().lower()
+    if trace_mode not in ("efield", "filtered", "voltage", "adc"):
+        print(f"ERROR: Unknown TraceMode '{trace_mode_raw}'. Use Efield, Voltage, or ADC.")
+        sys.exit(1)
+    unit_label = {"efield": "uV/m", "filtered": "uV/m", "voltage": "uV", "adc": "ADC"}[trace_mode]
     RadioMorphingPath = sec.get("PathToRadioMorphingInstallation")
     threshold = sec.getfloat("threshold", fallback=12.0)
     n_workers = sec.getint("n_workers", fallback=1)
@@ -494,16 +567,26 @@ def main():
     print(f"Distance Range:  [{dist_min}, {dist_max}] km")
     print(f"Show Plots:      {show_plots}")
     if Interpolator in ("RadioMorphing", "RadioMorphing2", "ArseneEmulator"):
-        print(f"Interpolator:    {Interpolator} (Threshold: {threshold} uV/m, Save Traces: {save_traces}, Workers: {n_workers})")
+        print(f"Interpolator:    {Interpolator} (Mode: {trace_mode}, Threshold: {threshold} {unit_label}, Save Traces: {save_traces}, Workers: {n_workers})")
     else:
         print(f"Interpolator:    select_cone")
     print("#########################################################")
 
     rm2_library = None
     rm2_pool = None
+    rm1_rf_chain = None
     arsene_emulator = None
     arsene_mod = None
-    if Interpolator == "RadioMorphing2":
+    arsene_pool = None
+    arsene_init_args = None
+    if Interpolator == "RadioMorphing" and trace_mode in ("voltage", "adc"):
+        from AntennaResponse import init_antenna_response
+        t_init_start = time.perf_counter()
+        rm1_rf_chain = init_antenna_response(
+            input_sampling_freq_hz=2e9, out_sampling_freq_hz=5e8, duration_s=2.048e-6
+        )
+        print(f"RadioMorphing1 RF chain initialized (mode='{trace_mode}') in {time.perf_counter() - t_init_start:.2f} s.")
+    elif Interpolator == "RadioMorphing2":
         if n_workers > 1:
             os.environ["OMP_NUM_THREADS"] = "1"
             os.environ["OPENBLAS_NUM_THREADS"] = "1"
@@ -514,7 +597,6 @@ def main():
         elif RadioMorphingPath:
             rm_abs = utils.resolve_ini_path(config_file, RadioMorphingPath)
             lib_path = os.path.join(rm_abs, "Simulations", "SelectedPlane")
-        trace_mode = sec.get("RadioMorphing2TraceMode", fallback="efield")
         t_init_start = time.perf_counter()
         rm2_library = rmi2.InitInterpolator(LibraryPath=lib_path, trace_mode=trace_mode)
         print(f"RadioMorphing2 initialized ({rm2_library['n_planes']} planes, mode='{trace_mode}') in {time.perf_counter() - t_init_start:.2f} s.")
@@ -528,15 +610,21 @@ def main():
         pulse_emulator_python = sec.get("pulse_emulator_python", fallback=None)
         if pulse_emulator_python:
             pulse_emulator_python = utils.resolve_ini_path(config_file, pulse_emulator_python)
-        t_init_start = time.perf_counter()
-        arsene_emulator = arsene_mod.InitInterpolator(
-            ModelPath=model_path,
-            model_subdir=model_subdir,
-            trace_mode="efield",
-            python_executable=pulse_emulator_python,
-        )
-        interp_py = pulse_emulator_python or sys.executable
-        print(f"ArseneEmulator initialized (model='{arsene_emulator['model_dir']}', python='{interp_py}') in {time.perf_counter() - t_init_start:.2f} s.")
+        if n_workers > 1:
+            os.environ["OMP_NUM_THREADS"] = "1"
+            os.environ["OPENBLAS_NUM_THREADS"] = "1"
+            os.environ["MKL_NUM_THREADS"] = "1"
+            arsene_init_args = (model_path, model_subdir, trace_mode, pulse_emulator_python)
+        else:
+            t_init_start = time.perf_counter()
+            arsene_emulator = arsene_mod.InitInterpolator(
+                ModelPath=model_path,
+                model_subdir=model_subdir,
+                trace_mode=trace_mode,
+                python_executable=pulse_emulator_python,
+            )
+            interp_py = pulse_emulator_python or sys.executable
+            print(f"ArseneEmulator initialized (model='{arsene_emulator['model_dir']}', mode='{trace_mode}', python='{interp_py}') in {time.perf_counter() - t_init_start:.2f} s.")
 
     if not os.path.isfile(showers_db):
         print(
@@ -565,6 +653,7 @@ def main():
         "dist_min": repr(dist_min),
         "dist_max": repr(dist_max),
         "Interpolator": Interpolator,
+        "TraceMode": trace_mode,
         "threshold": repr(threshold),
     }
     if Interpolator == "RadioMorphing2":
@@ -614,6 +703,16 @@ def main():
         mp_ctx = mp.get_context("fork")
         rm2_pool = mp_ctx.Pool(processes=n_workers)
         print(f"Started {n_workers} forked RadioMorphing2 worker processes.")
+    elif Interpolator == "ArseneEmulator" and n_workers > 1:
+        _MP_ANT_POS = ant_pos
+        t_pool_start = time.perf_counter()
+        mp_ctx = mp.get_context("fork")
+        arsene_pool = mp_ctx.Pool(
+            processes=n_workers,
+            initializer=_arsene_worker_init,
+            initargs=arsene_init_args,
+        )
+        print(f"Started {n_workers} ArseneEmulator worker processes (mode='{trace_mode}') in {time.perf_counter() - t_pool_start:.2f} s.")
 
     # 2. INIT DATABASE
     # You chose to overwrite it: the old database is deleted only now, just before the new one is written
@@ -779,6 +878,38 @@ def main():
                                     ant_pos_shifted,
                                     XmaxDistance_km=xmax_dist_km,
                                 )
+            elif Interpolator == "ArseneEmulator" and arsene_pool is not None:
+                site_altitude = 1231
+                energy_EeV = energy_GeV / 1e9
+                tasks = [
+                    (
+                        c_idx,
+                        core_try,
+                        primary,
+                        energy_EeV,
+                        E_em_GeV,
+                        zenith,
+                        azimuth,
+                        site_altitude,
+                        xmax_dist_km,
+                        threshold,
+                        min_trigger,
+                        bool(save_traces),
+                    )
+                    for c_idx, core_try in enumerate(core_tries)
+                ]
+                chunksize = max(1, cores_per_event // (n_workers * 2))
+                for c_idx, trig_try, amp_try, time_try, kept_traces in arsene_pool.map(_arsene_worker, tasks, chunksize=chunksize):
+                    core_try = core_tries[c_idx]
+                    xmax_try = core_try + (xmax_dist_km * 1000.0 * k_vector)
+                    hit = len(trig_try) >= min_trigger
+                    tested_cores.append((core_try, hit))
+                    if hit:
+                        n_triggers += 1
+                        if first_trigger is None:
+                            first_trigger = (core_try, xmax_try, trig_try, amp_try, time_try)
+                            if save_traces and kept_traces is not None:
+                                first_traces = kept_traces
             else:
                 # Test cores_per_event core positions, without stopping at the first trigger (issue #47)
                 for c_idx, core_try in enumerate(core_tries):
@@ -800,9 +931,14 @@ def main():
 
                         # Interpolation step
                         if Interpolator == "RadioMorphing":
-                            Traces = rmi.AntennaInterpolator(RadioMorphingPath, primary, energy_EeV, zenith, azimuth, site_altitude, False, ant_pos_shifted)
+                            Traces = rmi.AntennaInterpolator(
+                                RadioMorphingPath, primary, energy_EeV, zenith, azimuth,
+                                site_altitude, False, ant_pos_shifted,
+                                trace_mode=trace_mode, rf_chain=rm1_rf_chain, XmaxDistance_km=xmax_dist_km,
+                            )
                             AntennaIds = list(range(len(ant_pos)))
-                            trig_try, amp_try, time_try = rmi.TriggeredAntennas(Traces, AntennaIds, threshold, Filter = False, Lowcut = 30e6, Highcut = 80e6, fs = 2e9)
+                            fs_hz = 500e6 if trace_mode in ("voltage", "adc") else 2e9
+                            trig_try, amp_try, time_try = rmi.TriggeredAntennas(Traces, AntennaIds, threshold, Filter = False, Lowcut = 30e6, Highcut = 80e6, fs = fs_hz)
                         elif Interpolator == "ArseneEmulator":
                             Traces = arsene_mod.AntennaInterpolator(arsene_emulator, primary, energy_EeV, zenith, azimuth, site_altitude, False, ant_pos_shifted, XmaxDistance_km=xmax_dist_km, E_em_GeV=E_em_GeV)
                             AntennaIds = list(range(len(ant_pos)))
@@ -814,7 +950,8 @@ def main():
                             else:
                                 Traces, rm_stats = res, None
                             AntennaIds = list(range(len(ant_pos)))
-                            trig_try, amp_try, time_try = rmi2.TriggeredAntennas(Traces, AntennaIds, threshold, Filter = False, Lowcut = 30e6, Highcut = 80e6, fs = 2e9)
+                            fs_hz = 500e6 if trace_mode in ("voltage", "adc") else 2e9
+                            trig_try, amp_try, time_try = rmi2.TriggeredAntennas(Traces, AntennaIds, threshold, Filter = False, Lowcut = 30e6, Highcut = 80e6, fs = fs_hz)
                             if rm_stats_conn is not None and rm_stats is not None:
                                 record_rm_stats(
                                     rm_stats_conn,
@@ -962,6 +1099,9 @@ def main():
     if rm2_pool is not None:
         rm2_pool.close()
         rm2_pool.join()
+    if arsene_pool is not None:
+        arsene_pool.close()
+        arsene_pool.join()
 
     conn_in.close()
     print(f"\n{success_count} of {event_count} events triggered ({cores_per_event} cores tested per shower).")
