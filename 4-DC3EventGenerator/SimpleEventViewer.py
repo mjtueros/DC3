@@ -91,6 +91,8 @@ def view_events_interactively(db_path):
     cone_angle_deg = float(row[0]) if row else None
 
     rs_map = dict(cursor.execute("SELECT Name, Value FROM RunSettings").fetchall())
+    trace_mode = (rs_map.get("TraceMode") or rs_map.get("RadioMorphing2TraceMode") or rs_map.get("ArseneTraceMode") or "efield").strip().lower()
+    amp_unit = {"efield": "µV/m", "filtered": "µV/m", "voltage": "µV", "adc": "ADC"}.get(trace_mode, "µV/m")
     hex_size = float(rs_map["hex_size"]) if "hex_size" in rs_map else None
     hex_inner = float(rs_map.get("hex_inner", 0.0))
     center_n = float(rs_map.get("center_n", 0.0))
@@ -228,7 +230,7 @@ def view_events_interactively(db_path):
 
             # Fetch peak arrival times from AntennaTraces if available
             color_vals = amp
-            cbar_label = 'Amplitude'
+            cbar_label = f'Amplitude ({amp_unit})'
             cmap_name = 'viridis'
             has_traces_tbl = cursor.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='AntennaTraces'"

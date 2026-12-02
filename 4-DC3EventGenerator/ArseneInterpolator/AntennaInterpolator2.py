@@ -26,8 +26,9 @@ from scipy.signal import butter, lfilter
 
 _HERE = Path(__file__).resolve().parent
 _PULSE_EMULATOR_SRC = _HERE / "pulse_emulator" / "src"
+_DU_RESPONSE_DIR = _HERE / "DU_response_computation"
 
-VALID_TRACE_MODES = ("efield",)
+VALID_TRACE_MODES = ("efield", "voltage", "adc")
 
 # Loss names that imply an uncertainty head (see pulse_emulator/scripts/train/train_models.py).
 _COVAR_HEAD_LOSSES = {"hetero_nll_cov", "covariance_nll"}
@@ -58,15 +59,17 @@ _ENTRY_KEYS = {
 }
 
 
-def _ensure_pulse_emulator_imports():
+def _ensure_pulse_emulator_imports(need_rfchain: bool = False):
     """Lazy-import torch, joblib, and pulse_emulator (only needed in the runtime Python)."""
     if _PULSE_EMULATOR_SRC.is_dir() and str(_PULSE_EMULATOR_SRC) not in sys.path:
         sys.path.insert(0, str(_PULSE_EMULATOR_SRC))
+    if need_rfchain and _DU_RESPONSE_DIR.is_dir() and str(_DU_RESPONSE_DIR) not in sys.path:
+        sys.path.insert(0, str(_DU_RESPONSE_DIR))
 
     import joblib
     import torch
     from pulse_emulator.data.input_formating import event_swf_time, make_input_array
-    from pulse_emulator.surrogate.inference import pred_trace_kxB
+    from pulse_emulator.surrogate.inference import pred_trace_kxB, predict_voltage
     from pulse_emulator.surrogate.models import (
         COVAR_PARAM_DEFAULT,
         MLP_metamodel,
@@ -75,18 +78,23 @@ def _ensure_pulse_emulator_imports():
         remap_legacy_head_keys,
     )
 
-    return {
+    mods = {
         "joblib": joblib,
         "torch": torch,
         "event_swf_time": event_swf_time,
         "make_input_array": make_input_array,
         "pred_trace_kxB": pred_trace_kxB,
+        "predict_voltage": predict_voltage,
         "COVAR_PARAM_DEFAULT": COVAR_PARAM_DEFAULT,
         "MLP_metamodel": MLP_metamodel,
         "MLPClassifierGated": MLPClassifierGated,
         "infer_head_arch": infer_head_arch,
         "remap_legacy_head_keys": remap_legacy_head_keys,
     }
+    if need_rfchain:
+        from make_input import load_input_params_from_dict
+        mods["load_input_params_from_dict"] = load_input_params_from_dict
+    return mods
 
 
 def _infer_archi_from_state_dict(state_dict: Dict[str, Any], infer_head_arch) -> Dict[str, Any]:
@@ -212,9 +220,12 @@ def _init_inprocess(
     model_subdir: str,
     trace_mode: str,
 ) -> Dict[str, Any]:
-    mods = _ensure_pulse_emulator_imports()
+    need_rfchain = trace_mode in ("voltage", "adc")
+    mods = _ensure_pulse_emulator_imports(need_rfchain=need_rfchain)
     torch = mods["torch"]
     joblib = mods["joblib"]
+    if os.environ.get("OMP_NUM_THREADS") == "1":
+        torch.set_num_threads(1)
 
     model_dir = model_root / model_subdir
     if not model_dir.is_dir():
@@ -237,11 +248,36 @@ def _init_inprocess(
     if clsf.__class__.__name__ == "HistGradientBoostingClassifier" and not hasattr(clsf, "_preprocessor"):
         clsf._preprocessor = None
 
+    rf_chain = None
+    if need_rfchain:
+        rf_params_file = model_root / "antenna" / "RF_params_new_leffs.json"
+        if not rf_params_file.is_file():
+            raise FileNotFoundError(f"RF params file not found: '{rf_params_file}'")
+        with open(rf_params_file, "r") as f:
+            params_rf = json.load(f)
+        ant_dir = str(rf_params_file.parent)
+        if not os.path.isdir(params_rf.get("source_path", "")):
+            params_rf["source_path"] = ant_dir
+        if not os.path.isdir(params_rf.get("source_path_leffs", "")):
+            params_rf["source_path_leffs"] = ant_dir
+        params_rf["s_parameters_path"] = "./electronics2"
+        params_rf["input_sampling_freq"] = params_rf["out_sampling_freq"]
+        params_rf.setdefault("altitude", 1231)
+        rf_loaded = mods["load_input_params_from_dict"](params_rf)
+        tf, t_sn, t_ew, t_z = rf_loaded[-4:]
+        rf_chain = {
+            "tf": tf,
+            "t_sn": t_sn,
+            "t_ew": t_ew,
+            "t_z": t_z,
+        }
+
     return {
         "mode": "inprocess",
         "model": mods["MLPClassifierGated"](model, clsf),
         "config": model_cfg,
         "mods": mods,
+        "rf_chain": rf_chain,
         "model_dir": str(model_dir),
         "trace_mode": trace_mode,
         "fs_mhz": 500.0,
@@ -281,14 +317,34 @@ def _run_inprocess(
     mask = valid[:, 1] > 0.2
 
     if np.any(mask):
-        pred_kxB_valid, _ = mods["pred_trace_kxB"](
-            model.mlp_model, input_arr[mask], fs=fs_mhz, duration=duration_us
-        )
-        if kxB.ndim == 1:
-            preds_3d_valid = pred_kxB_valid[:, None, :] * kxB[None, :, None]
+        trace_mode = emulator["trace_mode"]
+        if trace_mode in ("voltage", "adc"):
+            rf = emulator["rf_chain"]
+            v_valid = mods["predict_voltage"](
+                input_arr[mask],
+                kxB,
+                AntennaPositions[mask],
+                xs,
+                model.mlp_model,
+                fs_mhz,
+                rf["t_sn"],
+                rf["t_ew"],
+                rf["t_z"],
+                rf["tf"],
+                muV=True,
+            )
+            if trace_mode == "adc":
+                v_valid = np.round(v_valid / (0.9 * 1e6) * 8192)
+            traces[mask, 1:, :] = v_valid
         else:
-            preds_3d_valid = pred_kxB_valid[:, None, :] * kxB[mask][:, :, None]
-        traces[mask, 1:, :] = np.real(preds_3d_valid)
+            pred_kxB_valid, _ = mods["pred_trace_kxB"](
+                model.mlp_model, input_arr[mask], fs=fs_mhz, duration=duration_us
+            )
+            if kxB.ndim == 1:
+                preds_3d_valid = pred_kxB_valid[:, None, :] * kxB[None, :, None]
+            else:
+                preds_3d_valid = pred_kxB_valid[:, None, :] * kxB[mask][:, :, None]
+            traces[mask, 1:, :] = np.real(preds_3d_valid)
 
     return traces
 

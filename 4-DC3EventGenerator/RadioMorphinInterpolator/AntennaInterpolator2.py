@@ -29,6 +29,7 @@ except ImportError:
 def InitInterpolator(
     LibraryPath: Optional[str] = None,
     trace_mode: str = "efield",
+    rf_params_file: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Load the RadioMorphing2 reference library into memory once.
@@ -40,8 +41,11 @@ def InitInterpolator(
         subdirectories (e.g. ``.../RadioMorphing2/SelectedPlane``).
         If None, defaults to ``RadioMorphing2/SelectedPlane``
         adjacent to this file.
-    trace_mode : {"efield", "filtered", "voltage"}, optional
-        Which precomputed FFT dataset to load (default ``"efield"``).
+    trace_mode : {"efield", "filtered", "voltage", "adc"}, optional
+        Output trace mode (default ``"efield"``).
+    rf_params_file : str or None, optional
+        Optional RF-chain parameter JSON used when ``trace_mode`` is
+        ``"voltage"`` or ``"adc"``.
 
     Returns
     -------
@@ -49,15 +53,34 @@ def InitInterpolator(
         Preloaded reference library dictionary to pass to
         ``AntennaInterpolator``.
     """
-    if trace_mode not in VALID_TRACE_MODES:
+    trace_mode_l = trace_mode.lower()
+    allowed = tuple(set(VALID_TRACE_MODES) | {"voltage", "adc"})
+    if trace_mode_l not in allowed:
         raise ValueError(
-            f"Invalid trace_mode '{trace_mode}'. Must be one of {VALID_TRACE_MODES}."
+            f"Invalid trace_mode '{trace_mode}'. Must be one of {allowed}."
         )
     if LibraryPath is None:
         here = os.path.dirname(os.path.abspath(__file__))
         LibraryPath = os.path.join(here, "RadioMorphing2", "SelectedPlane")
     LibraryPath = os.path.expanduser(LibraryPath)
-    return init_radiomorphing(LibraryPath, trace_mode=trace_mode)
+
+    rm_mode = "efield" if trace_mode_l in ("voltage", "adc") else trace_mode_l
+    rm_lib = init_radiomorphing(LibraryPath, trace_mode=rm_mode)
+    rm_lib["_dc3_trace_mode"] = trace_mode_l
+    if trace_mode_l in ("voltage", "adc"):
+        import sys
+        parent_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        if parent_dir not in sys.path:
+            sys.path.insert(0, parent_dir)
+        from AntennaResponse import init_antenna_response
+
+        rm_lib["_rf_chain"] = init_antenna_response(
+            rf_params_file=rf_params_file,
+            input_sampling_freq_hz=2e9,
+            out_sampling_freq_hz=5e8,
+            duration_s=2.048e-6,
+        )
+    return rm_lib
 
 
 def AntennaInterpolator(
@@ -115,9 +138,41 @@ def AntennaInterpolator(
         "fluctuations": bool(Fluctuations),
         "xmax_distance_km": XmaxDistance_km,
     }
-    return run_radiomorphing(
+    res = run_radiomorphing(
         rm_library, target_shower, AntennaPositions, return_stats=return_stats
     )
+    dc3_mode = rm_library.get("_dc3_trace_mode", "efield")
+    if dc3_mode not in ("voltage", "adc"):
+        return res
+
+    if return_stats:
+        traces_ef, rm_stats = res
+    else:
+        traces_ef, rm_stats = res, None
+
+    if XmaxDistance_km is None:
+        raise ValueError("XmaxDistance_km must be provided for RadioMorphing2 voltage/adc mode.")
+
+    from AntennaResponse import apply_antenna_response
+
+    zen_rad = np.radians(float(Zenith))
+    az_rad = np.radians(float(Azimuth))
+    k_vec = np.array(
+        [np.sin(zen_rad) * np.cos(az_rad), np.sin(zen_rad) * np.sin(az_rad), np.cos(zen_rad)],
+        dtype=float,
+    )
+    xmax_pos = np.array([0.0, 0.0, float(Altitude)], dtype=float) + float(XmaxDistance_km) * 1000.0 * k_vec
+    rf_chain = rm_library["_rf_chain"]
+    vout = apply_antenna_response(
+        rf_chain, traces_ef[:, 1:, :], AntennaPositions, xmax_pos, mode=dc3_mode
+    )
+    n_keep = max(1, min(vout.shape[-1], int(round(traces_ef.shape[-1] * rf_chain["out_sampling_freq"] / rf_chain["input_sampling_freq"]))))
+    dt_out_ns = 1e9 / rf_chain["out_sampling_freq"]
+    t_out = traces_ef[:, 0, 0:1] + np.arange(n_keep, dtype=float)[None, :] * dt_out_ns
+    traces_out = np.concatenate([t_out[:, None, :], vout[:, :, :n_keep]], axis=1)
+    if return_stats:
+        return traces_out, rm_stats
+    return traces_out
 
 
 def ButterFilter(

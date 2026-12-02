@@ -81,7 +81,8 @@ python3 4-DC3EventGenerator/SimpleDC3EventGenerator.py DebugLibraryArsene/DEBUG_
 | `pulse_emulator_python` | Optional path to the venv Python interpreter (relative to the `.ini` file or absolute). Defaults to `sys.executable`. |
 | `PathToArseneModel` | Optional path to the models root directory (defaults to `ArseneInterpolator/models/`). |
 | `ArseneModelSubdir` | Model subdirectory inside `PathToArseneModel` (default: `moriond`). |
-| `threshold` | Trigger threshold (µV/m) applied to the peak electric-field magnitude. |
+| `ArseneTraceMode` | Output mode: `efield` (default, µV/m), `voltage` (µV), or `adc` (ADC counts). |
+| `threshold` | Trigger threshold (µV/m, µV, or ADC depending on `ArseneTraceMode`). |
 | `save_traces` | `False`, `triggered`, `nonzero`, or `all`. |
 
 ---
@@ -89,8 +90,8 @@ python3 4-DC3EventGenerator/SimpleDC3EventGenerator.py DebugLibraryArsene/DEBUG_
 ## 4. Server Files (E-field vs. Voltage / ADC Mode)
 
 - **E-field mode (`trace_mode = "efield"`, default)**: **No files from CC-IN2P3 are required.** The trained `moriond` model files are already included under `models/moriond/`. Training datasets (`BASE_DATA_PATH`), ROOT files (`BASE_ROOT`), and galactic noise maps (`LFMAP_DIR`) are not needed.
-- **Voltage / ADC mode (optional, for future RF-chain conversion)**: Requires:
-  1. [`RFchain_computation`](https://github.com/arsenefer/RFchain_computation) cloned into `4-DC3EventGenerator/ArseneInterpolator/DU_response_computation` (gitignored by DC3):
+- **Voltage / ADC mode (optional, for RF-chain conversion)**: `RFchain_computation` is pure Python (`numpy`/`scipy`) and **does not require `grandlib`**. It needs:
+  1. [`RFchain_computation`](https://github.com/arsenefer/RFchain_computation) cloned into `4-DC3EventGenerator/ArseneInterpolator/DU_response_computation` (already ignored by DC3's `.gitignore`):
      ```bash
      cd 4-DC3EventGenerator/ArseneInterpolator
      git clone https://github.com/arsenefer/RFchain_computation DU_response_computation
@@ -100,11 +101,18 @@ python3 4-DC3EventGenerator/SimpleDC3EventGenerator.py DebugLibraryArsene/DEBUG_
   3. **Antenna effective-length (`leff`) maps** from CC-IN2P3 (`/sps/grand/snonis/antenna_leff_sim_nec5_2026`):
      `Light_GP300Antenna_EWarm_leff.npz`, `Light_GP300Antenna_SNarm_leff.npz`, `Light_GP300Antenna_Zarm_leff.npz`
 
-  Example commands to copy them from CC-IN2P3:
+  Copy only the required files from `cca.in2p3.fr` into `4-DC3EventGenerator/ArseneInterpolator/models/antenna/` (also gitignored in DC3), and install `uproot` in `env_312` (`pip install uproot`, imported by `DU_response_computation/apply_rfchain.py`):
   ```bash
   mkdir -p 4-DC3EventGenerator/ArseneInterpolator/models/antenna/electronics2
-  scp -r <cc_user>@cca.in2p3.fr:/pbs/home/a/aferrier/WorkingDir/DU_response_computation/files/electronics2/* \
+  scp <cc_user>@cca.in2p3.fr:/pbs/home/a/aferrier/WorkingDir/DU_response_computation/files/electronics2/{balun_in_nut.s2p,MatchingNetworkX.s2p,MatchingNetworkY.s2p,MatchingNetworkZ.s2p,LNA-X.s2p,LNA-Y.s2p,LNA-Z.s2p,cable+Connector.s2p,feb+amfitler+biast.s2p,balun_before_ad.s2p,S_balun_AD.s1p,Z_ant_3.2m.csv} \
     4-DC3EventGenerator/ArseneInterpolator/models/antenna/electronics2/
-  scp <cc_user>@cca.in2p3.fr:/sps/grand/snonis/antenna_leff_sim_nec5_2026/Light_GP300Antenna_*_leff.npz \
+  scp <cc_user>@cca.in2p3.fr:/sps/grand/snonis/antenna_leff_sim_nec5_2026/Light_GP300Antenna_{EW,SN,Z}arm_leff.npz \
     4-DC3EventGenerator/ArseneInterpolator/models/antenna/
+  ```
+
+  Then update `source_path`, `source_path_leffs`, and `s_parameters_path` in [`models/antenna/RF_params_new_leffs.json`](models/antenna/RF_params_new_leffs.json) to point to your local `models/antenna` directory:
+  ```json
+  "source_path": "/path/to/DC3/4-DC3EventGenerator/ArseneInterpolator/models/antenna",
+  "source_path_leffs": "/path/to/DC3/4-DC3EventGenerator/ArseneInterpolator/models/antenna",
+  "s_parameters_path": "./electronics2",
   ```
