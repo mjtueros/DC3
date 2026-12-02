@@ -15,7 +15,7 @@ This module provides the interface between the DC3 Event Generator and **RadioMo
 - **`AntennaInterpolator2.py`** (DC3): Interface wrapper (`InitInterpolator`, `AntennaInterpolator`, `TriggeredAntennas`) for `RadioMorphing2`.
 - **Analysis & Validation Tools** (DC3):
   - `AnalyzeRMStats.py`: Summarizes and plots `*_RMStats.sqlite` (`save_RM_stats = True`) — interpolated trace counts, inner-ring exceptions, reference library file usage, and peak amplitude distributions.
-  - `../EventDatabaseAnalysis/CompareEstimatedvsZHAireS.py`: Compares `TriggeredEvents.sqlite` (`AntennaTraces`) against ZHAireS simulations (peak residuals, trigger efficiency, and misclassification vs. threshold).
+  - `../../EstimatorsComparison/CompareEstimatedvsZHAireS.py`: Compares `TriggeredEvents.sqlite` (`AntennaTraces`) against ZHAireS simulations (peak residuals, time differences, trigger efficiency, misclassification, and binned trends vs. signal strength / $\omega$).
   - `InternalConsistencyRM2.py`: Evaluates `RadioMorphing2` internal consistency against the extra random antennas (`A160+` / `A176+`) in the reference planes.
 - **`AntennaInterpolator.py`** (DC3, **Legacy — Not Recommended**): File-based subprocess wrapper for an external RM1 installation (see [Legacy RadioMorphing (RM1)](#legacy-radiomorphing-rm1--deprecated--not-recommended) at the end).
 
@@ -61,7 +61,7 @@ save_RM_stats = True
 |------------|-------------|
 | `Interpolator` | Set to `RadioMorphing2` (recommended). |
 | `PathToRadioMorphing2Library` | Optional path to `SelectedPlane/` (defaults to `RadioMorphing2/SelectedPlane/`). |
-| `RadioMorphing2TraceMode` | Precomputed FFT mode: `efield` (default), `filtered`, or `voltage`. |
+| `TraceMode` | Output mode: `efield` (default, µV/m), `filtered`, `voltage` (µV via `AntennaResponse.py`), or `adc` (ADC counts). |
 | `n_workers` | Number of forked worker processes (`>= 1`). Shares loaded spectra via OS copy-on-write on Linux. |
 | `threshold` | Trigger threshold (µV/m) applied to the peak electric-field magnitude. |
 | `save_traces` | `False`, `triggered`, `nonzero`, or `all`. |
@@ -79,7 +79,7 @@ python3 RadioMorphing2/PrecomputeFFTs.py RadioMorphing2/SelectedPlane
 
 ```bash
 # Compare estimated waveforms/peaks in TriggeredEvents.sqlite against ZHAireS
-python3 ../EventDatabaseAnalysis/CompareEstimatedvsZHAireS.py --db <TriggeredEvents.sqlite> --sim-dir <EventLibrary> --out-dir <plots_dir>
+python3 ../../EstimatorsComparison/CompareEstimatedvsZHAireS.py <TriggeredEvents.sqlite> <EventLibrary> --out-dir <plots_dir>
 
 # Analyze RadioMorphing2 statistics (requires save_RM_stats = True)
 python3 AnalyzeRMStats.py --stats-db <TriggeredEvents_RMStats.sqlite> --threshold 110
