@@ -15,7 +15,6 @@ This module provides the interface between the DC3 Event Generator and **RadioMo
 - **`AntennaInterpolator2.py`** (DC3): Interface wrapper (`InitInterpolator`, `AntennaInterpolator`, `TriggeredAntennas`) for `RadioMorphing2`.
 - **Analysis & Validation Tools** (DC3):
   - `AnalyzeRMStats.py`: Summarizes and plots `*_RMStats.sqlite` (`save_RM_stats = True`) — interpolated trace counts, inner-ring exceptions, reference library file usage, and peak amplitude distributions.
-  - `../../EstimatorsComparison/CompareEstimatedvsZHAireS.py`: Compares `TriggeredEvents.sqlite` (`AntennaTraces`) against ZHAireS simulations (peak residuals, time differences, trigger efficiency, misclassification, and binned trends vs. signal strength / $\omega$).
   - `InternalConsistencyRM2.py`: Evaluates `RadioMorphing2` internal consistency against the extra random antennas (`A160+` / `A176+`) in the reference planes.
 - **`AntennaInterpolator.py`** (DC3, **Legacy — Not Recommended**): File-based subprocess wrapper for an external RM1 installation (see [Legacy RadioMorphing (RM1)](#legacy-radiomorphing-rm1--deprecated--not-recommended) at the end).
 
@@ -78,9 +77,6 @@ python3 RadioMorphing2/PrecomputeFFTs.py RadioMorphing2/SelectedPlane
 ### Analysis Commands
 
 ```bash
-# Compare estimated waveforms/peaks in TriggeredEvents.sqlite against ZHAireS
-python3 ../../EstimatorsComparison/CompareEstimatedvsZHAireS.py <TriggeredEvents.sqlite> <EventLibrary> --out-dir <plots_dir>
-
 # Analyze RadioMorphing2 statistics (requires save_RM_stats = True)
 python3 AnalyzeRMStats.py --stats-db <TriggeredEvents_RMStats.sqlite> --threshold 110
 ```

@@ -46,7 +46,7 @@ This module integrates **FARSim** (`FARSim-array-assessment` v1.0.1) into the DC
   - `native_rfchain` applies a frequency-domain bandpass taper (`one_sided_band_taper`), decimates `2 GHz` inputs by an integer factor of `3` to **`666.7 MHz`** (`dt = 1.50 ns`, `1365` samples for `4096`-sample FarSim E-fields, or `666`–`667` samples for `1999`-sample ZHAireS/RM E-fields), multiplies by `EFL_data.mat` + S-parameters at the native FFT bins, and transforms back via `irfft`.
   - For `500 MHz` inputs (e.g. `ArseneEmulator`), no decimation is needed (`fs_ds = 500.0 MHz`, `dt = 2.00 ns`, `1024` samples).
   - By default (`swap_xy=True`), `FarSimAntennaResponse.py` swaps FarSim's `(X, Y, Z)` port order to `(SN, EW, Z)` to match DC3/ZHAireS conventions.
-  - Use `t_pre`, `t_post`, and `sampling_rate` in `[EventGenerator]` (or `--t-pre`, `--t-post`, `--sampling-rate` in `TestEventGenerator.py`) to standardize windows and sampling rates across estimators.
+  - Use `t_pre`, `t_post`, and `sampling_rate` in `[EventGenerator]` to standardize windows and sampling rates across estimators.
 
 ## Configuration in DC3
 

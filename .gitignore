@@ -42,6 +42,10 @@ env_312/
 /4-DC3EventGenerator/ArseneInterpolator/models/antenna/electronics2/
 /4-DC3EventGenerator/ArseneInterpolator/models/antenna/*.npz
 /4-DC3EventGenerator/FarSimInterpolator/FarSim/
+/EstimatorsComparison/
+
+# Local test libraries
+/MyTestLibraryDummy/
 
 # Legacy RM1 debug library backup
 /DebugLibraryZHAires_RM1/
