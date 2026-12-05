@@ -1,22 +1,22 @@
 # DC3 Estimators Comparison Suite
 
-Standalone test suite for evaluating and comparing DC3 radio-signal estimators (`RM1`, `RM2`, and `ArseneEmulator`) directly against a reference ZHAireS `EventLibrary` across `efield`, `voltage`, and `adc` modes.
+Standalone test suite for evaluating and comparing DC3 radio-signal estimators (`RM1`, `RM2`, `ArseneEmulator`, and `FarSim`) directly against a reference ZHAireS `EventLibrary` across `efield`, `voltage`, and `adc` modes, as well as comparing the DC3/Arsene and FarSim RF chains.
 
 ## Scripts
 
-- **`TestEventGenerator.py`**: Evaluates all antennas of all events in a ZHAireS `EventLibrary` (using 1 core at `(0, 0, 0)`, no trigger threshold cut, saving all nonzero traces) and writes `<EventLibrary>_<interpolator>_<mode>.sqlite`.
+- **`TestEventGenerator.py`**: Evaluates all antennas of all events in a ZHAireS `EventLibrary` (using 1 core at `(0, 0, 0)`, no trigger threshold cut, saving all nonzero traces) and writes `<EventLibrary>_<interpolator>[_<template>][_<rf_suffix>]_<mode>.sqlite`. Supports `--t-pre`, `--t-post`, `--sampling-rate`, `--rf-chain {arsene,farsim}`, and `--template`.
   ```bash
   python3 EstimatorsComparison/TestEventGenerator.py \
-    DebugLibraryZHAireS/DEBUGEventLibrary RM2 voltage
+    DebugLibraryZHAireS/DEBUGEventLibrary FarSim voltage --rf-chain farsim
   ```
-- **`CompareEstimatedvsZHAireS.py`**: Compares an output SQLite database against the ZHAireS `EventLibrary` (`efield`: `a*.trace`, `voltage`: `a*.voltage.trace`, `adc`: `a*.adc.trace`), auto-detecting `TraceMode` and `Interpolator` from `RunSettings` and saving plots into `<sqlite_stem>/`.
+- **`CompareEstimatedvsZHAireS.py`**: Compares an output SQLite database against the ZHAireS `EventLibrary` (`efield`: `a*.trace`, `voltage`/`adc`: `a*.arsene.{voltage,adc}.trace` / `a*.{voltage,adc}.trace` or `a*.farsim.{voltage,adc}.trace`), auto-detecting `TraceMode`, `RFChain`, and `Interpolator` from `RunSettings` and saving plots into `<sqlite_stem>/`.
   ```bash
   python3 EstimatorsComparison/CompareEstimatedvsZHAireS.py \
     EstimatorsComparison/DEBUGEventLibrary_RM2_voltage.sqlite \
     DebugLibraryZHAireS/DEBUGEventLibrary
   ```
-  Generates `peaks_vs_*`, `peaks_rm_vs_zhaires{,_loglog}.png`, `threshold_efficiency_vs_threshold{,_loglog}.png`, `{,event_}misclassification_vs_threshold.png`, `time_differences.png`, `rel_diff_vs_signal_strength{,_above_thresh}.png`, and `rel_diff_vs_omega{,_above_thresh}.png` (above-threshold cuts: `100 µV/m`, `6591.8 µV`, `60 ADC`).
-- **`CompareEstimators.py`**: Compares any two `TriggeredEvents` SQLite databases against ZHAireS truth and each other, saving overlaid histograms, direct scatter, and binned comparisons to `--out-dir`.
+  Generates `peaks_vs_*`, `peaks_rm_vs_zhaires{,_loglog}.png`, `threshold_efficiency_vs_threshold{,_loglog}.png`, `{,event_}misclassification_vs_threshold.png`, `time_differences.png`, `rel_diff_vs_signal_strength{,_above_thresh}.png`, `rel_diff_vs_omega{,_above_thresh}.png`, and `fwhm_vs_omega_norm{,_above_thresh}.png` (normalized to the local Cherenkov angle $\omega_{\mathrm{Ch}}$; above-threshold cuts: `100 µV/m`, `6591.8 µV`, `60 ADC`).
+- **`CompareEstimators.py`**: Compares two or more `TriggeredEvents` SQLite databases against ZHAireS truth and each other, saving overlaid histograms, pairwise scatter, binned residuals (including `rel_diff_vs_omega_norm*.png`), and `fwhm_vs_omega_norm{,_above_thresh}.png` to `--out-dir`.
   ```bash
   python3 EstimatorsComparison/CompareEstimators.py \
     EstimatorsComparison/DEBUGEventLibrary_RM2_voltage.sqlite \
@@ -24,6 +24,10 @@ Standalone test suite for evaluating and comparing DC3 radio-signal estimators (
     --sim-dir DebugLibraryZHAireS/DEBUGEventLibrary \
     --out-dir EstimatorsComparison/Compare_RM2_vs_Arsene_voltage \
     --label1 RM2 --label2 Arsene
+  ```
+- **`CompareRFChains.py`**: Compares `a*.arsene.{voltage,adc}.trace` (DC3 `DU_response_computation`) against `a*.farsim.{voltage,adc}.trace` (FarSim `native_rfchain`) directly on a ZHAireS `EventLibrary`, producing peak scatter, spectrum, and timing plots.
+  ```bash
+  python3 EstimatorsComparison/CompareRFChains.py --mode voltage
   ```
 
 ## Results on `DebugLibraryZHAireS/DEBUGEventLibrary` (`16/16` events)
@@ -39,3 +43,9 @@ Standalone test suite for evaluating and comparing DC3 radio-signal estimators (
 | `RM1` | `efield` | 212 | `-6.34%` | `-7.15%` | `12.31%` | `-29675.95 ns` | `17781.00 ns` |
 | `RM1` | `voltage` | 212 | `-7.03%` | `-3.77%` | `17.90%` | `-29677.29 ns` | `17782.45 ns` |
 | `RM1` | `adc` | 212 | `-7.16%` | `-3.96%` | `18.17%` | `-29678.44 ns` | `17782.45 ns` |
+| `FarSim` | `efield` | 212 | `-8.36%` | `-8.80%` | `14.17%` | `+1.45 ns` | `1.61 ns` |
+| `FarSim` | `voltage` (DC3 RF) | 212 | `+8.76%` | `+41.46%` | `85.26%` | `+1.46 ns` | `5.57 ns` |
+| `FarSim` | `adc` (DC3 RF) | 212 | `+8.15%` | `+40.29%` | `83.37%` | `+1.49 ns` | `6.01 ns` |
+| `FarSim` | `voltage` (FarSimRF) | 212 | `+17.75%` | `+48.74%` | `84.91%` | `+1.35 ns` | `3.90 ns` |
+| `FarSim` | `adc` (FarSimRF) | 212 | `+18.25%` | `+50.06%` | `91.53%` | `+1.44 ns` | `5.25 ns` |
+| `RM2` | `voltage` (FarSimRF) | 212 | `+6.19%` | `+9.92%` | `23.69%` | `-0.49 ns` | `4.59 ns` |

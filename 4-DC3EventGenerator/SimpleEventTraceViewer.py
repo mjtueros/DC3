@@ -53,7 +53,7 @@ def cone_ground_intersection(xmax, core, cone_angle_deg, num_pts=361):
     return cone_n, cone_w, is_closed
 
 
-def load_simulated_trace(sim_dir, event_name, shower_name, ant_id, trace_mode="efield"):
+def load_simulated_trace(sim_dir, event_name, shower_name, ant_id, trace_mode="efield", rf_chain=None):
     """
     Loads the simulated trace for ant_id from the simulated events directory (e.g. ZHAireS library).
     Matches event folder by event_name or shower_name, parses antpos.dat to find the trace file index,
@@ -98,10 +98,15 @@ def load_simulated_trace(sim_dir, event_name, shower_name, ant_id, trace_mode="e
         return None
 
     mode_l = (trace_mode or "efield").strip().lower()
-    if mode_l == "voltage":
-        trace_file = os.path.join(event_folder, f"a{trace_idx}.voltage.trace")
-    elif mode_l == "adc":
-        trace_file = os.path.join(event_folder, f"a{trace_idx}.adc.trace")
+    rf_l = (rf_chain or "").strip().lower()
+    if mode_l in ("voltage", "adc"):
+        if "farsim" in rf_l:
+            trace_file = os.path.join(event_folder, f"a{trace_idx}.farsim.{mode_l}.trace")
+        elif "arsene" in rf_l or "dc3" in rf_l:
+            cand = os.path.join(event_folder, f"a{trace_idx}.arsene.{mode_l}.trace")
+            trace_file = cand if os.path.isfile(cand) else os.path.join(event_folder, f"a{trace_idx}.{mode_l}.trace")
+        else:
+            trace_file = os.path.join(event_folder, f"a{trace_idx}.{mode_l}.trace")
     else:
         trace_file = os.path.join(event_folder, f"a{trace_idx}.trace")
     if not os.path.isfile(trace_file):
@@ -187,7 +192,7 @@ def plot_trace_comparison(trace_fig, ev_name, selected_antennas, interp_label="R
     trace_fig.canvas.draw_idle()
 
 
-def view_events_interactively(db_path, sim_dir=None):
+def view_events_interactively(db_path, sim_dir=None, antennas_csv=None):
     """
     Interactive event viewer that displays core/antenna positions, Cherenkov cone,
     and opens antenna waveform comparisons upon clicking any antenna.
@@ -208,37 +213,57 @@ def view_events_interactively(db_path, sim_dir=None):
     if not has_traces_table:
         print(f"[Note] '{db_path}' does not have an AntennaTraces table. Interpolated traces cannot be displayed.")
 
-    # Get antenna positions from RunSettings
-    cursor.execute("SELECT Value FROM RunSettings WHERE Name = ?", ("antennas_csv",))
-    row = cursor.fetchone()
-    antennas_csv = row[0] if row else None
+    # Get sim_dir from RunSettings if not provided on CLI
+    if not sim_dir:
+        cursor.execute("SELECT Value FROM RunSettings WHERE Name = ?", ("sim_dir",))
+        sim_row = cursor.fetchone()
+        if sim_row and os.path.isdir(sim_row[0]):
+            sim_dir = sim_row[0]
 
-    # Resolve relative antennas_csv relative to database directory
+    # Get antenna positions from CLI, RunSettings, or default GP65 CSV fallback
+    if not antennas_csv:
+        cursor.execute("SELECT Value FROM RunSettings WHERE Name = ?", ("antennas_csv",))
+        row = cursor.fetchone()
+        antennas_csv = row[0] if row else None
+
+    # Resolve relative antennas_csv relative to cwd or database directory
     if antennas_csv and not os.path.isabs(antennas_csv):
-        db_dir = os.path.dirname(os.path.abspath(db_path))
-        resolved_csv = os.path.abspath(os.path.join(db_dir, antennas_csv))
-        if os.path.isfile(resolved_csv):
-            antennas_csv = resolved_csv
+        if os.path.isfile(os.path.abspath(antennas_csv)):
+            antennas_csv = os.path.abspath(antennas_csv)
+        else:
+            db_dir = os.path.dirname(os.path.abspath(db_path))
+            resolved_csv = os.path.abspath(os.path.join(db_dir, antennas_csv))
+            if os.path.isfile(resolved_csv):
+                antennas_csv = resolved_csv
 
+    use_per_event_antpos = False
     if not antennas_csv or not os.path.isfile(antennas_csv):
-        print(f"ERROR: Antenna positions CSV '{antennas_csv}' not found.")
-        conn.close()
-        return
+        use_per_event_antpos = True
+        fallback_csv = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "GRAND_GP65_RTK_positions_Corrected.csv",
+        )
+        if os.path.isfile(fallback_csv):
+            antennas_csv = fallback_csv
+        else:
+            antennas_csv = None
 
-    print(f"Loading antennas from {antennas_csv}...")
     ant_ids, ant_pos_list = [], []
-    with open(antennas_csv, mode="r") as f:
-        reader = csv.DictReader(filter(lambda r: not r.startswith("#"), f))
-        for row in reader:
-            ant_ids.append(row["ID"])
-            ant_pos_list.append(
-                [
-                    float(row["CS_X_North_m"]),
-                    float(row["CS_Y_West_m"]),
-                    float(row["CS_Z_Height_m"]),
-                ]
-            )
-    ant_pos = np.array(ant_pos_list)
+    if antennas_csv and os.path.isfile(antennas_csv):
+        if not use_per_event_antpos:
+            print(f"Loading antennas from {antennas_csv}...")
+        with open(antennas_csv, mode="r") as f:
+            reader = csv.DictReader(filter(lambda r: not r.startswith("#"), f))
+            for row in reader:
+                ant_ids.append(row["ID"])
+                ant_pos_list.append(
+                    [
+                        float(row["CS_X_North_m"]),
+                        float(row["CS_Y_West_m"]),
+                        float(row["CS_Z_Height_m"]),
+                    ]
+                )
+    base_ant_pos = np.array(ant_pos_list) if ant_pos_list else np.empty((0, 3), dtype=float)
 
     # Read cone_angle and hexagon geometry from RunSettings
     cursor.execute("SELECT Value FROM RunSettings WHERE Name = ?", ("cone_angle",))
@@ -247,6 +272,7 @@ def view_events_interactively(db_path, sim_dir=None):
 
     rs_map = dict(cursor.execute("SELECT Name, Value FROM RunSettings").fetchall())
     interpolator_label = rs_map.get("Interpolator", "RM")
+    rf_chain_label = rs_map.get("RFChain")
     trace_mode = rs_map.get("TraceMode") or rs_map.get("RadioMorphing2TraceMode") or rs_map.get("ArseneTraceMode") or "efield"
     trace_mode = trace_mode.strip().lower()
     hex_size = float(rs_map["hex_size"]) if "hex_size" in rs_map else None
@@ -305,6 +331,32 @@ def view_events_interactively(db_path, sim_dir=None):
         cursor.execute("SELECT AntennaID, Rel_N, Rel_W, Rel_U, Amplitude FROM TriggeredAntennas WHERE EventID = ?", (ev_id,))
         antennainfo = cursor.fetchall()
         trig_ant_ids = {str(a[0]) for a in antennainfo}
+
+        # Resolve per-event antenna positions for TestEventGenerator DBs (no antennas_csv in RunSettings)
+        ant_pos = base_ant_pos
+        if use_per_event_antpos:
+            loaded_ev_antpos = False
+            if sim_dir:
+                for cand in (ev_name, shower_name):
+                    ap_file = os.path.join(sim_dir, str(cand), "antpos.dat")
+                    if os.path.isfile(ap_file):
+                        ev_coords = []
+                        with open(ap_file, "r") as apf:
+                            for line in apf:
+                                parts = line.strip().split()
+                                if len(parts) >= 5:
+                                    ev_coords.append([float(parts[2]), float(parts[3]), float(parts[4])])
+                        if ev_coords:
+                            ant_pos = np.asarray(ev_coords, dtype=float)
+                            ant_pos[:, 0] += final_core_n
+                            ant_pos[:, 1] += final_core_w
+                            loaded_ev_antpos = True
+                            break
+            if not loaded_ev_antpos and antennainfo:
+                ant_pos = np.array(
+                    [[float(a[1]) + final_core_n, float(a[2]) + final_core_w, float(a[3])] for a in antennainfo],
+                    dtype=float,
+                )
 
         # Clear plot
         ax.clear()
@@ -538,7 +590,7 @@ def view_events_interactively(db_path, sim_dir=None):
 
                     sim_data = None
                     if sim_dir:
-                        sim_data = load_simulated_trace(sim_dir, ev_name, shower_name, clicked_id, trace_mode=trace_mode)
+                        sim_data = load_simulated_trace(sim_dir, ev_name, shower_name, clicked_id, trace_mode=trace_mode, rf_chain=rf_chain_label)
                         if sim_data:
                             print(f"  [Info] Loaded true {trace_mode} simulated trace for Antenna {clicked_id} from {sim_dir}.")
                         else:
@@ -617,6 +669,12 @@ def main():
         default=None,
         help="Optional path to directory containing ZHAireS simulated event library."
     )
+    parser.add_argument(
+        "--antennas", "-a",
+        dest="antennas_csv",
+        default=None,
+        help="Optional path to antenna positions CSV (falls back to RunSettings or GRAND_GP65_RTK_positions_Corrected.csv)."
+    )
 
     args = parser.parse_args()
 
@@ -674,7 +732,7 @@ def main():
             print(f"WARNING: Simulated events directory '{sim_dir}' not found. Simulated traces will not be displayed.")
             sim_dir = None
 
-    view_events_interactively(db_path, sim_dir)
+    view_events_interactively(db_path, sim_dir, args.antennas_csv)
 
 
 if __name__ == "__main__":

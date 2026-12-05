@@ -31,6 +31,7 @@ for _p in (str(_EG_DIR), str(_COMMON_DIR)):
         sys.path.insert(0, _p)
 
 import OutputDatabase
+import utils
 
 EVENT_TABLES_SQL = """
     CREATE TABLE IF NOT EXISTS Events (
@@ -163,7 +164,9 @@ def _canonical_interpolator(name: str) -> Tuple[str, str]:
         return "RM2", "RadioMorphing2"
     if key in ("arsene", "arseneemulator"):
         return "Arsene", "ArseneEmulator"
-    raise ValueError(f"Unknown interpolator '{name}'. Use RM1, RM2, or Arsene.")
+    if key in ("farsim", "farsimwaveform"):
+        return "FarSim", "FarSim"
+    raise ValueError(f"Unknown interpolator '{name}'. Use RM1, RM2, Arsene, or FarSim.")
 
 
 def main() -> None:
@@ -171,7 +174,7 @@ def main() -> None:
         description="Evaluate an estimator on all events/antennas in a ZHAireS EventLibrary."
     )
     parser.add_argument("sim_dir", help="Path to ZHAireS EventLibrary directory.")
-    parser.add_argument("interpolator", help="Estimator name: RM1, RM2, or Arsene.")
+    parser.add_argument("interpolator", help="Estimator name: RM1, RM2, Arsene, or FarSim.")
     parser.add_argument("mode", choices=["efield", "voltage", "adc"], help="Output mode.")
     parser.add_argument(
         "--out-dir",
@@ -184,6 +187,20 @@ def main() -> None:
         default=None,
         help="Python interpreter for ArseneEmulator (defaults to <repo>/env_312/bin/python if present).",
     )
+    parser.add_argument("--t-pre", type=float, default=None, help="Pre-peak window in ns (e.g. 250).")
+    parser.add_argument("--t-post", type=float, default=None, help="Post-peak window in ns (e.g. 750).")
+    parser.add_argument("--sampling-rate", type=float, default=None, help="Output sampling rate in Hz (e.g. 500e6 or 2e9).")
+    parser.add_argument(
+        "--rf-chain",
+        choices=["arsene", "dc3", "farsim"],
+        default="arsene",
+        help="RF chain for voltage/adc mode: arsene (ArseneRF, default; alias dc3) or farsim (FarSimRF).",
+    )
+    parser.add_argument(
+        "--template",
+        default=None,
+        help="Optional FarSim waveform template (e.g. ring_blend_kernel_trace, kernel_trace, asymmetric_tail, bipolar_derivative).",
+    )
     args = parser.parse_args()
 
     sim_dir = Path(args.sim_dir).resolve()
@@ -193,7 +210,9 @@ def main() -> None:
     interp_tag, interp_setting = _canonical_interpolator(args.interpolator)
     mode = args.mode.strip().lower()
     os.makedirs(args.out_dir, exist_ok=True)
-    out_db = os.path.join(args.out_dir, f"{sim_dir.name}_{interp_tag}_{mode}.sqlite")
+    rf_suffix = "_FarSimRF" if (mode in ("voltage", "adc") and args.rf_chain == "farsim") else ""
+    tmpl_suffix = f"_{args.template}" if (interp_tag == "FarSim" and args.template) else ""
+    out_db = os.path.join(args.out_dir, f"{sim_dir.name}_{interp_tag}{tmpl_suffix}{rf_suffix}_{mode}.sqlite")
     OutputDatabase.delete_old_output(out_db)
 
     event_dirs = sorted(
@@ -208,18 +227,33 @@ def main() -> None:
     rm2_lib = None
     arsene_em = None
     arsene_mod = None
+    farsim_lib = None
+    farsim_mod = None
     rmi2 = None
     rmi = None
+
+    use_farsim_rf = mode in ("voltage", "adc") and args.rf_chain == "farsim"
+    init_mode = "efield" if use_farsim_rf else mode
+    farsim_rf_chain = None
+    if use_farsim_rf:
+        from FarSimAntennaResponse import init_farsim_antenna_response
+        farsim_rf_chain = init_farsim_antenna_response()
 
     t_init = time.perf_counter()
     if interp_tag == "RM1":
         import RadioMorphinInterpolator.AntennaInterpolator as rmi
-        if mode in ("voltage", "adc"):
+        if init_mode in ("voltage", "adc"):
             from AntennaResponse import init_antenna_response
             rm1_rf_chain = init_antenna_response()
     elif interp_tag == "RM2":
         import RadioMorphinInterpolator.AntennaInterpolator2 as rmi2
-        rm2_lib = rmi2.InitInterpolator(trace_mode=mode)
+        rm2_lib = rmi2.InitInterpolator(trace_mode=init_mode)
+    elif interp_tag == "FarSim":
+        import FarSimInterpolator.AntennaInterpolator2 as farsim_mod
+        fs_kwargs = {"trace_mode": init_mode}
+        if args.template:
+            fs_kwargs["template"] = args.template
+        farsim_lib = farsim_mod.InitInterpolator(**fs_kwargs)
     else:
         import ArseneInterpolator.AntennaInterpolator2 as arsene_mod
         py_exec = args.pulse_emulator_python
@@ -227,7 +261,7 @@ def main() -> None:
             default_venv = _REPO_ROOT / "env_312" / "bin" / "python"
             if default_venv.is_file():
                 py_exec = str(default_venv)
-        arsene_em = arsene_mod.InitInterpolator(trace_mode=mode, python_executable=py_exec)
+        arsene_em = arsene_mod.InitInterpolator(trace_mode=init_mode, python_executable=py_exec)
 
     print(f"Initialized {interp_tag} (mode='{mode}') in {time.perf_counter() - t_init:.2f} s.")
 
@@ -238,9 +272,18 @@ def main() -> None:
     run_settings = {
         "Interpolator": interp_setting,
         "TraceMode": mode,
+        "RFChain": "FarSimRF" if (mode in ("voltage", "adc") and args.rf_chain == "farsim") else "ArseneRF",
         "sim_dir": str(sim_dir),
         "save_traces": "nonzero",
     }
+    if args.t_pre is not None:
+        run_settings["t_pre"] = repr(args.t_pre)
+    if args.t_post is not None:
+        run_settings["t_post"] = repr(args.t_post)
+    if args.sampling_rate is not None:
+        run_settings["sampling_rate"] = repr(args.sampling_rate)
+    if interp_tag == "FarSim" and args.template:
+        run_settings["FarSimTemplate"] = args.template
     cur.executemany(
         "INSERT OR REPLACE INTO RunSettings (Name, Value) VALUES (?, ?)",
         list(run_settings.items()),
@@ -280,17 +323,38 @@ def main() -> None:
         if interp_tag == "RM1":
             traces = rmi.AntennaInterpolator(
                 rm1_path, primary, energy_EeV, zen, az, alt_m, False, ant_pos_asl,
-                trace_mode=mode, rf_chain=rm1_rf_chain, XmaxDistance_km=xmax_dist_km,
+                trace_mode=init_mode, rf_chain=rm1_rf_chain, XmaxDistance_km=xmax_dist_km,
             )
         elif interp_tag == "RM2":
             traces = rmi2.AntennaInterpolator(
                 rm2_lib, primary, energy_EeV, zen, az, alt_m, False, ant_pos_asl,
                 XmaxDistance_km=xmax_dist_km,
             )
+        elif interp_tag == "FarSim":
+            traces = farsim_mod.AntennaInterpolator(
+                farsim_lib, primary, energy_EeV, zen, az, alt_m, False, ant_pos_asl,
+                XmaxDistance_km=xmax_dist_km,
+            )
         else:
             traces = arsene_mod.AntennaInterpolator(
                 arsene_em, primary, energy_EeV, zen, az, alt_m, False, ant_pos_asl,
                 XmaxDistance_km=xmax_dist_km, E_em_GeV=e_em_GeV,
+            )
+
+        if use_farsim_rf:
+            from FarSimAntennaResponse import apply_farsim_antenna_response
+            xmax_abs = np.array([0.0, 0.0, alt_m], dtype=float) + xmax_rel
+            t_out, v_out = apply_farsim_antenna_response(
+                farsim_rf_chain, traces[:, 1:, :], ant_pos_asl, xmax_abs, mode=mode, t_ns=traces[:, 0, :]
+            )
+            traces = np.concatenate([t_out[:, None, :], v_out], axis=1)
+
+        if args.t_pre is not None or args.t_post is not None or args.sampling_rate is not None:
+            traces = utils.trim_and_resample_traces(
+                traces,
+                t_pre=args.t_pre,
+                t_post=args.t_post,
+                sampling_rate_hz=args.sampling_rate,
             )
 
         cur.execute(

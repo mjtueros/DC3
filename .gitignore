@@ -41,6 +41,7 @@ env_312/
 /4-DC3EventGenerator/ArseneInterpolator/DU_response_computation/
 /4-DC3EventGenerator/ArseneInterpolator/models/antenna/electronics2/
 /4-DC3EventGenerator/ArseneInterpolator/models/antenna/*.npz
+/4-DC3EventGenerator/FarSimInterpolator/FarSim/
 
 # Legacy RM1 debug library backup
 /DebugLibraryZHAires_RM1/

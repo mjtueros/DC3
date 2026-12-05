@@ -514,6 +514,8 @@ def main():
             trace_mode_raw = sec.get("RadioMorphing2TraceMode", fallback="efield")
         elif Interpolator == "ArseneEmulator":
             trace_mode_raw = sec.get("ArseneTraceMode", fallback="efield")
+        elif Interpolator == "FarSim":
+            trace_mode_raw = sec.get("FarSimTraceMode", fallback="efield")
         else:
             trace_mode_raw = "efield"
     trace_mode = trace_mode_raw.strip().lower()
@@ -545,9 +547,18 @@ def main():
         print(f"ERROR: Unknown value for save_traces: '{save_traces_raw}'. Use True, False, 'all', 'nonzero', or 'triggered'.")
         sys.exit(1)
 
-    if save_traces and Interpolator not in ("RadioMorphing", "RadioMorphing2", "ArseneEmulator"):
+    if save_traces and Interpolator not in ("RadioMorphing", "RadioMorphing2", "ArseneEmulator", "FarSim"):
         print(f"WARNING: save_traces is enabled but Interpolator is '{Interpolator}', which does not produce waveforms. Disabling save_traces.")
         save_traces = False
+
+    def _opt_float(val):
+        if val is None or str(val).strip().lower() in ("", "none"):
+            return None
+        return float(val)
+
+    t_pre = _opt_float(sec.get("t_pre", fallback=None))
+    t_post = _opt_float(sec.get("t_post", fallback=None))
+    sampling_rate = _opt_float(sec.get("sampling_rate", fallback=None))
 
     print("#########################################################")
     print(" Event Generator (Core Drop & Trigger Simulator)")
@@ -566,7 +577,7 @@ def main():
     print(f"Reuse Factor:    {reuse}")
     print(f"Distance Range:  [{dist_min}, {dist_max}] km")
     print(f"Show Plots:      {show_plots}")
-    if Interpolator in ("RadioMorphing", "RadioMorphing2", "ArseneEmulator"):
+    if Interpolator in ("RadioMorphing", "RadioMorphing2", "ArseneEmulator", "FarSim"):
         print(f"Interpolator:    {Interpolator} (Mode: {trace_mode}, Threshold: {threshold} {unit_label}, Save Traces: {save_traces}, Workers: {n_workers})")
     else:
         print(f"Interpolator:    select_cone")
@@ -625,6 +636,22 @@ def main():
             )
             interp_py = pulse_emulator_python or sys.executable
             print(f"ArseneEmulator initialized (model='{arsene_emulator['model_dir']}', mode='{trace_mode}', python='{interp_py}') in {time.perf_counter() - t_init_start:.2f} s.")
+    elif Interpolator == "FarSim":
+        import FarSimInterpolator.AntennaInterpolator2 as farsim_mod
+
+        farsim_data_path = sec.get("PathToFarSimData", fallback=None)
+        if farsim_data_path:
+            farsim_data_path = utils.resolve_ini_path(config_file, farsim_data_path)
+        farsim_template = sec.get("FarSimTemplate", fallback="ring_blend_kernel_trace")
+        farsim_cache_mode = sec.get("FarSimCacheMode", fallback="raw_unfiltered")
+        t_init_start = time.perf_counter()
+        farsim_library = farsim_mod.InitInterpolator(
+            LibraryPath=farsim_data_path,
+            trace_mode=trace_mode,
+            template=farsim_template,
+            cache_mode=farsim_cache_mode,
+        )
+        print(f"FarSim initialized (template='{farsim_template}', cache='{farsim_cache_mode}', mode='{trace_mode}') in {time.perf_counter() - t_init_start:.2f} s.")
 
     if not os.path.isfile(showers_db):
         print(
@@ -660,6 +687,12 @@ def main():
         run_settings["RadioMorphing2TraceMode"] = trace_mode
     if hex_inner > 0.0:
         run_settings["hex_inner"] = repr(hex_inner)
+    if t_pre is not None:
+        run_settings["t_pre"] = repr(t_pre)
+    if t_post is not None:
+        run_settings["t_post"] = repr(t_post)
+    if sampling_rate is not None:
+        run_settings["sampling_rate"] = repr(sampling_rate)
     # An existing output database is only changed if you say so (issue #51): overwrite it, append the events
     # that are not in it yet, or exit.
     existing_events, appending, overwrite = set(), False, False
@@ -917,7 +950,7 @@ def main():
                     # Core and antennas are both in the site CS, so Xmax is too.
                     xmax_try = core_try + (xmax_dist_km * 1000.0 * k_vector)
 
-                    if Interpolator in ("RadioMorphing", "RadioMorphing2", "ArseneEmulator"):
+                    if Interpolator in ("RadioMorphing", "RadioMorphing2", "ArseneEmulator", "FarSim"):
                         site_altitude = 1231
 
                         # Interpolators expect antenna position X Y centered on core position at ground level, and Z as ASL
@@ -943,6 +976,11 @@ def main():
                             Traces = arsene_mod.AntennaInterpolator(arsene_emulator, primary, energy_EeV, zenith, azimuth, site_altitude, False, ant_pos_shifted, XmaxDistance_km=xmax_dist_km, E_em_GeV=E_em_GeV)
                             AntennaIds = list(range(len(ant_pos)))
                             trig_try, amp_try, time_try = arsene_mod.TriggeredAntennas(Traces, AntennaIds, threshold, Filter=False, Lowcut=30e6, Highcut=80e6, fs=500e6)
+                        elif Interpolator == "FarSim":
+                            Traces = farsim_mod.AntennaInterpolator(farsim_library, primary, energy_EeV, zenith, azimuth, site_altitude, False, ant_pos_shifted, XmaxDistance_km=xmax_dist_km)
+                            AntennaIds = list(range(len(ant_pos)))
+                            fs_hz = 500e6 if trace_mode in ("voltage", "adc") else 2e9
+                            trig_try, amp_try, time_try = farsim_mod.TriggeredAntennas(Traces, AntennaIds, threshold, Filter=False, Lowcut=30e6, Highcut=80e6, fs=fs_hz)
                         else:
                             res = rmi2.AntennaInterpolator(rm2_library, primary, energy_EeV, zenith, azimuth, site_altitude, False, ant_pos_shifted, XmaxDistance_km=xmax_dist_km, return_stats=save_RM_stats)
                             if save_RM_stats:
@@ -976,7 +1014,7 @@ def main():
                         n_triggers += 1
                         if first_trigger is None:
                             first_trigger = (core_try, xmax_try, trig_try, amp_try, time_try)
-                            if save_traces and Interpolator in ("RadioMorphing", "RadioMorphing2", "ArseneEmulator"):
+                            if save_traces and Interpolator in ("RadioMorphing", "RadioMorphing2", "ArseneEmulator", "FarSim"):
                                 first_traces = Traces.copy()
 
             # Keep the first core that triggered: the cores are drawn uniformly, so it is a uniform draw from the
@@ -1053,6 +1091,13 @@ def main():
 
                     # Save interpolated antenna traces if enabled
                     if save_traces and first_traces is not None:
+                        if t_pre is not None or t_post is not None or sampling_rate is not None:
+                            first_traces = utils.trim_and_resample_traces(
+                                first_traces,
+                                t_pre=t_pre,
+                                t_post=t_post,
+                                sampling_rate_hz=sampling_rate,
+                            )
                         if save_traces == "triggered":
                             ant_indices = trig_idx
                         elif save_traces == "nonzero":
