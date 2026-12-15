@@ -15,7 +15,6 @@ This module provides the interface between the DC3 Event Generator and **RadioMo
 - **`AntennaInterpolator2.py`** (DC3): Interface wrapper (`InitInterpolator`, `AntennaInterpolator`, `TriggeredAntennas`) for `RadioMorphing2`.
 - **Analysis & Validation Tools** (DC3):
   - `AnalyzeRMStats.py`: Summarizes and plots `*_RMStats.sqlite` (`save_RM_stats = True`) — interpolated trace counts, inner-ring exceptions, reference library file usage, and peak amplitude distributions.
-  - `../../EstimatorsComparison/CompareEstimatedvsZHAireS.py`: Compares `TriggeredEvents.sqlite` (`AntennaTraces`) against ZHAireS simulations (peak residuals, time differences, trigger efficiency, misclassification, and binned trends vs. signal strength / $\omega$).
   - `InternalConsistencyRM2.py`: Evaluates `RadioMorphing2` internal consistency against the extra random antennas (`A160+` / `A176+`) in the reference planes.
 - **`AntennaInterpolator.py`** (DC3, **Legacy — Not Recommended**): File-based subprocess wrapper for an external RM1 installation (see [Legacy RadioMorphing (RM1)](#legacy-radiomorphing-rm1--deprecated--not-recommended) at the end).
 
@@ -78,9 +77,6 @@ python3 RadioMorphing2/PrecomputeFFTs.py RadioMorphing2/SelectedPlane
 ### Analysis Commands
 
 ```bash
-# Compare estimated waveforms/peaks in TriggeredEvents.sqlite against ZHAireS
-python3 ../../EstimatorsComparison/CompareEstimatedvsZHAireS.py <TriggeredEvents.sqlite> <EventLibrary> --out-dir <plots_dir>
-
 # Analyze RadioMorphing2 statistics (requires save_RM_stats = True)
 python3 AnalyzeRMStats.py --stats-db <TriggeredEvents_RMStats.sqlite> --threshold 110
 ```
@@ -97,6 +93,19 @@ For each tested shower core position:
    ```
    An antenna triggers when $\max |E|$ exceeds `threshold` (µV/m).
 4. Interpolated traces are returned as `[t, Ex, Ey, Ez]` (`t` in ns, `Ex, Ey, Ez` in µV/m) and stored in `TriggeredEvents.sqlite` according to `save_traces`.
+
+### Native Trace Windows & Sampling Rates
+
+| Mode / RF Chain | Length | Sampling Rate (`dt`) | `t_pre` | `t_post` |
+| :--- | :--- | :--- | :--- | :--- |
+| `RM1` `efield` | `1999` | `2000.0 MHz` (`0.50 ns`) | `~247.0 ns` | `~752.0 ns` |
+| `RM1` `voltage` / `adc` (DC3 `AntennaResponse.py`) | `500` | `500.0 MHz` (`2.00 ns`) | `~312.0 ns` | `~686.0 ns` |
+| `RM1` `voltage` / `adc` (`FarSimAntennaResponse.py`) | `667` | `666.7 MHz` (`1.50 ns`) | `~303.0 ns` | `~696.0 ns` |
+| `RM2` `efield` | `1999` | `2000.0 MHz` (`0.50 ns`) | `~247.5 ns` | `~751.5 ns` |
+| `RM2` `voltage` / `adc` (DC3 `AntennaResponse.py`) | `500` | `500.0 MHz` (`2.00 ns`) | `~312.0 ns` | `~686.0 ns` |
+| `RM2` `voltage` / `adc` (`FarSimAntennaResponse.py`) | `666` | `666.7 MHz` (`1.50 ns`) | `~303.0 ns` | `~694.5 ns` |
+
+For `2 GHz` inputs, DC3's `AntennaResponse.py` zero-pads to `4096` samples (`2.048 µs`), downsamples in frequency domain to `500 MHz`, and trims back to `500` samples (`1 µs`), whereas `FarSimAntennaResponse.py` applies an FFT bandpass taper and decimates by `3` in the time domain to `666.7 MHz`. Use `t_pre`, `t_post`, and `sampling_rate` in `[EventGenerator]` to standardize saved traces.
 
 ---
 

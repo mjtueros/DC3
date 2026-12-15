@@ -35,7 +35,3 @@ python3 ../4-DC3EventGenerator/AntennaResponse.py ./DEBUGEventLibrary
   ```bash
   python3 ../4-DC3EventGenerator/SimpleEventTraceViewer.py DEBUGTriggeredEvents.sqlite ./DEBUGEventLibrary
   ```
-- Generate comparison plots against ZHAireS:
-  ```bash
-  python3 ../EstimatorsComparison/CompareEstimatedvsZHAireS.py DEBUGTriggeredEvents.sqlite ./DEBUGEventLibrary
-  ```

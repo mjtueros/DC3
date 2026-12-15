@@ -1265,6 +1265,36 @@ def GetEnergyFractionUnphysFromSry(sry_file,outmode="N/A"):
     return -1
 
 
+def GetElectronGroundEnergyFromSry(sry_file,outmode="N/A"):
+  try:
+    datafile=open(sry_file,'r')
+    with open(sry_file, "r") as datafile:
+      founditonce=0
+      for line in datafile:
+        if "ENERGY OF GROUND LEVEL PARTICLES" in line : #we are in the correct section
+          founditonce=1
+        if founditonce==1 and ('Totals:' in line) :
+          founditonce=2
+        if founditonce==2 and ("Unphysical particles:" in line):
+          line = line.lstrip()
+          stripedline=line.split('Unphysical particles:',-1)
+          stripedline=stripedline[1]
+          stripedline=stripedline.lstrip()
+          stripedline=stripedline.split(' ',-1)
+          energyf=float(stripedline[0])
+          return energyf
+      try:
+        energyf
+      except NameError:
+        logging.error('GetEnergyFractionUnphysFromSry: Unphysical Energy Fraction not found')
+        return -1
+  except:
+    logging.error("GetEnergyFractionUnphysFromSry:file not found or invalid:"+sry_file)
+    raise
+    return -1
+
+
+
 
 def get_antenna_t0(xant,yant,hant, azimuthdeg, zenithdeg):
     #this code is copied from zhaires fieldinit

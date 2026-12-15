@@ -36,6 +36,28 @@ All configurable parameters (input database, antenna CSV layout, hexagon dimensi
 
 If `out_db` already exists, the generator asks before simulating anything:
 
+### Trace Window Trimming and Resampling
+
+When `save_traces` is enabled, you can optionally trim and/or resample the waveforms saved to `AntennaTraces` around each antenna's peak time (`t_peak`) using the following `[EventGenerator]` parameters:
+
+- `t_pre`: Time window before `t_peak` in ns (e.g., `250` saves from `t_peak - 250 ns`).
+- `t_post`: Time window after `t_peak` in ns (e.g., `750` or `2000` saves up to `t_peak + t_post`).
+- `sampling_rate`: Target sampling rate in Hz (e.g., `2e9` for 2 GHz / `0.5 ns`, or `500e6` for 500 MHz / `2.0 ns`). Downsampling applies a zero-phase FFT anti-aliasing low-pass filter at `0.45 * sampling_rate`.
+
+If omitted (or `None`), each interpolator writes its native trace window and sampling rate:
+
+| Interpolator | Mode | Native Length | Sampling Rate (`dt`) | Native `t_pre` | Native `t_post` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `RadioMorphing` (RM1) | `efield` | `1999` | `2 GHz` (`0.5 ns`) | `~247 ns` | `~752 ns` |
+| `RadioMorphing` (RM1) | `voltage` / `adc` | `500` | `500 MHz` (`2.0 ns`) | `~304 ns` | `~694 ns` |
+| `RadioMorphing2` (RM2) | `efield` | `1999` | `2 GHz` (`0.5 ns`) | `~247.5 ns` | `~751.5 ns` |
+| `RadioMorphing2` (RM2) | `voltage` / `adc` | `500` | `500 MHz` (`2.0 ns`) | `~312 ns` | `~686 ns` |
+| `ArseneEmulator` | `efield` | `1024` | `500 MHz` (`2.0 ns`) | `~550 ns` | `~1496 ns` |
+| `ArseneEmulator` | `voltage` / `adc` | `1024` | `500 MHz` (`2.0 ns`) | `~614 ns` | `~1432 ns` |
+| `FarSim` | `efield` | `4096` (template `1999`) | `2 GHz` (`0.5 ns`) | `250.0 ns` (template `249.5 ns`) | `1797.5 ns` (template `749.5 ns`) |
+| `FarSim` | `voltage` / `adc` (DC3 RF chain) | `1024` | `500 MHz` (`2.0 ns`) | `~306 ns` | `~1740 ns` |
+| `FarSim` | `voltage` / `adc` (FarSim RF chain) | `1365` (for `4096` in) | `~666.7 MHz` (`1.5 ns`) | `~306 ns` | `~1740 ns` |
+
 - `o` overwrites it. The old file is deleted just before the new one is written.
 - `a` appends to it the events that are not in it yet. An event is known by its `EventName`, `<ShowerName>_r<reuse index>`, and the events already there are kept as they are, so appending also resumes an interrupted run. It is only offered when the database was written with the same settings (`showers_db`, `antennas_csv`, `center_n`, `center_w`, `center_u`, `hex_size`, `hex_inner`, `cone_angle`, `min_trigger`, `cores_per_event`, `reuse`, `dist_min` and `dist_max`, recorded in its `RunSettings` table) and holds only events of showers of the same input database, so that all its events are simulated and weighted the same way.
 - `e` exits without touching it.
