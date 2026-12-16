@@ -267,6 +267,8 @@ EVENT_TABLES_SQL = """
             Core_N REAL,
             Core_W REAL,
             Triggered INTEGER,
+            NthPeakAmplitude REAL,
+            SortedPeaks BLOB,
             FOREIGN KEY(EventID) REFERENCES Events(EventID)
         );
         CREATE TABLE IF NOT EXISTS AntennaTraces (
@@ -297,6 +299,11 @@ def init_database(db_path, run_settings=None):
     conn = sqlite3.connect(db_path)
     c = conn.cursor()
     c.executescript(EVENT_TABLES_SQL)
+    tested_cols = {row[1] for row in c.execute("PRAGMA table_info(TestedCores)")}
+    if "NthPeakAmplitude" not in tested_cols:
+        c.execute("ALTER TABLE TestedCores ADD COLUMN NthPeakAmplitude REAL")
+    if "SortedPeaks" not in tested_cols:
+        c.execute("ALTER TABLE TestedCores ADD COLUMN SortedPeaks BLOB")
     OutputDatabase.write_run_settings(conn, run_settings or {})
     conn.commit()
     return conn
@@ -535,21 +542,45 @@ def main():
         save_RM_stats = False
 
     save_traces_raw = sec.get("save_traces", fallback="False").strip()
-    if save_traces_raw.lower() in ("true", "yes", "1", "all"):
+    save_traces_threshold = None
+    if save_traces_raw.lower() in ("true", "yes", "all"):
         save_traces = "all"
     elif save_traces_raw.lower() in ("nonzero", "non-zero", "non_zero"):
         save_traces = "nonzero"
     elif save_traces_raw.lower() in ("triggered", "trig"):
         save_traces = "triggered"
-    elif save_traces_raw.lower() in ("false", "no", "0", "none", "off", ""):
+    elif save_traces_raw.lower() in ("false", "no", "none", "off", ""):
         save_traces = False
     else:
-        print(f"ERROR: Unknown value for save_traces: '{save_traces_raw}'. Use True, False, 'all', 'nonzero', or 'triggered'.")
-        sys.exit(1)
+        try:
+            save_traces_threshold = float(save_traces_raw)
+            if save_traces_threshold < 0.0:
+                raise ValueError("negative threshold")
+            save_traces = "threshold"
+        except ValueError:
+            print(f"ERROR: Unknown value for save_traces: '{save_traces_raw}'. Use True, False, 'all', 'nonzero', 'triggered', or a non-negative number.")
+            sys.exit(1)
 
     if save_traces and Interpolator not in ("RadioMorphing", "RadioMorphing2", "ArseneEmulator", "FarSim"):
         print(f"WARNING: save_traces is enabled but Interpolator is '{Interpolator}', which does not produce waveforms. Disabling save_traces.")
         save_traces = False
+        save_traces_threshold = None
+
+    save_ant_raw = sec.get("save_antenna_threshold", fallback=sec.get("save_antenna_treshold", fallback="triggered")).strip()
+    save_antenna_threshold = None
+    if save_ant_raw.lower() in ("triggered", "trig", "none", ""):
+        save_antenna_threshold = None
+    else:
+        try:
+            save_antenna_threshold = float(save_ant_raw)
+            if save_antenna_threshold < 0.0:
+                raise ValueError("negative threshold")
+        except ValueError:
+            print(f"ERROR: Unknown value for save_antenna_threshold: '{save_ant_raw}'. Use 'triggered' or a non-negative number.")
+            sys.exit(1)
+        if Interpolator not in ("RadioMorphing", "RadioMorphing2", "ArseneEmulator", "FarSim"):
+            print(f"WARNING: Numeric save_antenna_threshold is not supported for Interpolator '{Interpolator}'. Falling back to 'triggered'.")
+            save_antenna_threshold = None
 
     def _opt_float(val):
         if val is None or str(val).strip().lower() in ("", "none"):
@@ -578,7 +609,9 @@ def main():
     print(f"Distance Range:  [{dist_min}, {dist_max}] km")
     print(f"Show Plots:      {show_plots}")
     if Interpolator in ("RadioMorphing", "RadioMorphing2", "ArseneEmulator", "FarSim"):
-        print(f"Interpolator:    {Interpolator} (Mode: {trace_mode}, Threshold: {threshold} {unit_label}, Save Traces: {save_traces}, Workers: {n_workers})")
+        save_traces_desc = f">{save_traces_threshold} {unit_label} (any pol)" if save_traces == "threshold" else str(save_traces)
+        save_ant_desc = f">{save_antenna_threshold} {unit_label} (total)" if save_antenna_threshold is not None else "triggered"
+        print(f"Interpolator:    {Interpolator} (Mode: {trace_mode}, Threshold: {threshold} {unit_label}, Save Antennas: {save_ant_desc}, Save Traces: {save_traces_desc}, Workers: {n_workers})")
     else:
         print(f"Interpolator:    select_cone")
     print("#########################################################")
@@ -890,12 +923,19 @@ def main():
                     core_try = core_tries[c_idx]
                     xmax_try = core_try + (xmax_dist_km * 1000.0 * k_vector)
                     hit = len(trig_try) >= min_trigger
-                    tested_cores.append((core_try, hit))
+                    if hit:
+                        sorted_amps = np.sort(np.asarray(amp_try, dtype=np.float32))[::-1]
+                        nth_peak = float(sorted_amps[min_trigger - 1])
+                        sorted_peaks_blob = sqlite3.Binary(np.ascontiguousarray(sorted_amps, dtype=np.float32).tobytes())
+                    else:
+                        nth_peak = 0.0
+                        sorted_peaks_blob = None
+                    tested_cores.append((core_try, hit, nth_peak, sorted_peaks_blob))
                     if hit:
                         n_triggers += 1
                         if first_trigger is None:
                             first_trigger = (core_try, xmax_try, trig_try, amp_try, time_try)
-                            if save_traces:
+                            if save_traces or save_antenna_threshold is not None:
                                 ant_pos_shifted = np.copy(ant_pos)
                                 ant_pos_shifted[:, 0] -= core_try[0]
                                 ant_pos_shifted[:, 1] -= core_try[1]
@@ -927,7 +967,7 @@ def main():
                         xmax_dist_km,
                         threshold,
                         min_trigger,
-                        bool(save_traces),
+                        bool(save_traces or save_antenna_threshold is not None),
                     )
                     for c_idx, core_try in enumerate(core_tries)
                 ]
@@ -936,12 +976,19 @@ def main():
                     core_try = core_tries[c_idx]
                     xmax_try = core_try + (xmax_dist_km * 1000.0 * k_vector)
                     hit = len(trig_try) >= min_trigger
-                    tested_cores.append((core_try, hit))
+                    if hit:
+                        sorted_amps = np.sort(np.asarray(amp_try, dtype=np.float32))[::-1]
+                        nth_peak = float(sorted_amps[min_trigger - 1])
+                        sorted_peaks_blob = sqlite3.Binary(np.ascontiguousarray(sorted_amps, dtype=np.float32).tobytes())
+                    else:
+                        nth_peak = 0.0
+                        sorted_peaks_blob = None
+                    tested_cores.append((core_try, hit, nth_peak, sorted_peaks_blob))
                     if hit:
                         n_triggers += 1
                         if first_trigger is None:
                             first_trigger = (core_try, xmax_try, trig_try, amp_try, time_try)
-                            if save_traces and kept_traces is not None:
+                            if (save_traces or save_antenna_threshold is not None) and kept_traces is not None:
                                 first_traces = kept_traces
             else:
                 # Test cores_per_event core positions, without stopping at the first trigger (issue #47)
@@ -1009,12 +1056,19 @@ def main():
                         time_try = [None] * len(trig_try)
                     
                     hit = len(trig_try) >= min_trigger
-                    tested_cores.append((core_try, hit))
+                    if hit:
+                        sorted_amps = np.sort(np.asarray(amp_try, dtype=np.float32))[::-1]
+                        nth_peak = float(sorted_amps[min_trigger - 1])
+                        sorted_peaks_blob = sqlite3.Binary(np.ascontiguousarray(sorted_amps, dtype=np.float32).tobytes())
+                    else:
+                        nth_peak = 0.0
+                        sorted_peaks_blob = None
+                    tested_cores.append((core_try, hit, nth_peak, sorted_peaks_blob))
                     if hit:
                         n_triggers += 1
                         if first_trigger is None:
                             first_trigger = (core_try, xmax_try, trig_try, amp_try, time_try)
-                            if save_traces and Interpolator in ("RadioMorphing", "RadioMorphing2", "ArseneEmulator", "FarSim"):
+                            if (save_traces or save_antenna_threshold is not None) and Interpolator in ("RadioMorphing", "RadioMorphing2", "ArseneEmulator", "FarSim"):
                                 first_traces = Traces.copy()
 
             # Keep the first core that triggered: the cores are drawn uniformly, so it is a uniform draw from the
@@ -1040,7 +1094,7 @@ def main():
                 natural_rate_total += natural_rate
 
             # Save data for Step 4 plots
-            plot_all_cores.extend(c for c, _ in tested_cores)
+            plot_all_cores.extend(c for c, _, _, _ in tested_cores)
             if triggered:
                 plot_triggered_cores.append(core_pos)
                 out_primary.append(primary)
@@ -1067,8 +1121,22 @@ def main():
                 
                 # Only insert antennas if it actually triggered
                 if triggered:
+                    if save_antenna_threshold is not None and first_traces is not None:
+                        save_idx, save_amps, save_times = [], [], []
+                        for idx in range(len(ant_pos)):
+                            t_arr, ex, ey, ez = first_traces[idx]
+                            module = np.sqrt(ex**2 + ey**2 + ez**2)
+                            peak = float(np.max(module))
+                            if peak > save_antenna_threshold:
+                                trig_sample = int(np.argmax(module > save_antenna_threshold))
+                                save_idx.append(idx)
+                                save_amps.append(peak)
+                                save_times.append(float(t_arr[trig_sample]))
+                    else:
+                        save_idx, save_amps, save_times = trig_idx, amplitudes, trig_times
+
                     ant_inserts = []
-                    for idx, amp, t_trig in zip(trig_idx, amplitudes, trig_times):
+                    for idx, amp, t_trig in zip(save_idx, save_amps, save_times):
                         #ant_pos is in site CS, and core_pos is in site CS too, so the difference is the relative position
                         rel_pos = ant_pos[idx] - core_pos
                         ant_inserts.append(
@@ -1087,7 +1155,10 @@ def main():
                         INSERT INTO TriggeredAntennas (EventID, AntennaID, Rel_N, Rel_W, Rel_U, Amplitude, TriggerTime)
                         VALUES (?, ?, ?, ?, ?, ?, ?)
                     """, ant_inserts)
-                    print(f"Event {unique_event_name}: {n_triggers} of {cores_per_event} cores triggered; the kept core has {len(trig_idx)} antennas.")
+                    if save_antenna_threshold is not None:
+                        print(f"Event {unique_event_name}: {n_triggers} of {cores_per_event} cores triggered; kept core has {len(trig_idx)} triggered antennas ({len(save_idx)} saved > {save_antenna_threshold} {unit_label}).")
+                    else:
+                        print(f"Event {unique_event_name}: {n_triggers} of {cores_per_event} cores triggered; the kept core has {len(trig_idx)} antennas.")
 
                     # Save interpolated antenna traces if enabled
                     if save_traces and first_traces is not None:
@@ -1100,6 +1171,11 @@ def main():
                             )
                         if save_traces == "triggered":
                             ant_indices = trig_idx
+                        elif save_traces == "threshold":
+                            ant_indices = [
+                                idx for idx in range(len(ant_pos))
+                                if float(np.max(np.abs(first_traces[idx, 1:]))) > save_traces_threshold
+                            ]
                         elif save_traces == "nonzero":
                             ant_indices = [
                                 idx for idx in range(len(ant_pos))
@@ -1132,9 +1208,9 @@ def main():
                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """, trace_inserts)
                 
-                # Always save tested cores, each with whether it triggered
-                core_inserts = [(event_id, c[0], c[1], int(hit)) for c, hit in tested_cores]
-                cursor.executemany("INSERT INTO TestedCores (EventID, Core_N, Core_W, Triggered) VALUES (?, ?, ?, ?)", core_inserts)
+                # Always save tested cores, each with trigger flag, min_trigger-th peak, and sorted triggered peaks
+                core_inserts = [(event_id, c[0], c[1], int(hit), nth_peak, sp_blob) for c, hit, nth_peak, sp_blob in tested_cores]
+                cursor.executemany("INSERT INTO TestedCores (EventID, Core_N, Core_W, Triggered, NthPeakAmplitude, SortedPeaks) VALUES (?, ?, ?, ?, ?, ?)", core_inserts)
                 conn.commit()
                 
     if rm_stats_conn is not None:

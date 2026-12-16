@@ -7,7 +7,7 @@ Reads the simulated cosmic ray showers from the Flux Generator SQLite database a
 Run the script by passing the path to the `.ini` configuration file:
 
 ```bash
-python3 SimpleAiresShowerInputGenerator.py <config.ini>
+python3 SimpleAiresShowerInputGenerator.py <config.ini  >
 ```
 
 **Example from repository root:**

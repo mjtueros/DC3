@@ -126,6 +126,7 @@ The probability of a cell is the fraction of its tested cores that triggered, av
 
 The generated SQLite file contains four tables:
 - **`Events`**: Event and shower names, primary particle, energy, arrival direction, core coordinates, $X_{\max}$ coordinates, cores tested (`Tries`) and those that triggered (`Triggers`), event weight (`EventWeight`) and natural rate of triggered events (`NaturalRate_per_yr`).
-- **`TriggeredAntennas`**: Tagged antenna identifiers, relative core-to-antenna coordinates, and mock signal amplitudes.
-- **`TestedCores`**: Coordinates of every core position tested, and whether it triggered (`Triggered`, 1 or 0).
+- **`TriggeredAntennas`**: Antenna identifiers, relative core-to-antenna coordinates, peak total amplitudes, and trigger times for the kept triggered core (by default antennas $> \texttt{threshold}$, or all antennas with total peak amplitude $> \texttt{save\_antenna\_threshold}$ when numeric).
+- **`TestedCores`**: Coordinates of every core position tested, whether it triggered (`Triggered`, 1 or 0), `NthPeakAmplitude` (the `min_trigger`-th highest antenna peak in active `TraceMode` units, or `0.0`), and `SortedPeaks` (`float32` BLOB of all above-threshold antenna peaks sorted descending, or `NULL` if not triggered — enabling instant evaluation of any stricter $(N_1, V_1)$ trigger with $N_1 \ge \texttt{min\_trigger}$ and $V_1 \ge \texttt{threshold}$).
+- **`AntennaTraces`**: Optional `float32` waveform blobs (`Time`, `Ex`, `Ey`, `Ez`) for the kept triggered core, selected by `save_traces` (`False`, `triggered`, `nonzero`, `all`, or a numeric per-polarization threshold saving all antennas with $\max(|E_x|, |E_y|, |E_z|) > \texttt{save\_traces}$).
 - **`RunSettings`**: The settings the database was written with (`Name`, `Value`), which appending checks.

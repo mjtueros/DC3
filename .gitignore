@@ -1,4 +1,4 @@
-# Ignore a directory anywhere in the repository:
+wi# Ignore a directory anywhere in the repository:
 __pycache__/
 
 # Ignore a directory located at the root of the project:
@@ -41,11 +41,6 @@ env_312/
 /4-DC3EventGenerator/ArseneInterpolator/DU_response_computation/
 /4-DC3EventGenerator/ArseneInterpolator/models/antenna/electronics2/
 /4-DC3EventGenerator/ArseneInterpolator/models/antenna/*.npz
-/4-DC3EventGenerator/FarSimInterpolator/FarSim/
-/EstimatorsComparison/
-
-# Local test libraries
-/MyTestLibraryDummy/
 
 # Legacy RM1 debug library backup
 /DebugLibraryZHAires_RM1/
