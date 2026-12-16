@@ -1,4 +1,4 @@
-wi# Ignore a directory anywhere in the repository:
+# Ignore a directory anywhere in the repository:
 __pycache__/
 
 # Ignore a directory located at the root of the project:
@@ -44,3 +44,6 @@ env_312/
 
 # Legacy RM1 debug library backup
 /DebugLibraryZHAires_RM1/
+
+# Local TriggerComparison analysis suite
+/TriggerComparison/
