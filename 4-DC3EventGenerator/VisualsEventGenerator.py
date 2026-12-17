@@ -455,6 +455,53 @@ def visualize_xmax(
         _finish_figure(plt, path_figures / f"{filename_prefix}Xmax_drel_{E_hist[1][i]:.1f}.png", show)
 
 
+def _fit_gumbel_bin(bins, xmax_vals, weights_vals, bounds):
+    """Fit a Generalized Gumbel PDF to weighted Xmax values in one energy bin."""
+    hist, bin_edges = np.histogram(xmax_vals, bins=bins, weights=weights_vals)
+    bin_centers = (bin_edges[1:] + bin_edges[:-1]) / 2
+    bin_width = bin_edges[1] - bin_edges[0]
+
+    total_area = np.sum(hist) * bin_width
+    if total_area <= 0 or not np.isfinite(total_area):
+        return None, np.zeros_like(bin_centers, dtype=float), np.nan, np.nan, np.nan, np.nan
+
+    hist_pdf = hist / total_area
+    w_sum = float(np.sum(weights_vals))
+    mu0 = float(np.sum(xmax_vals * weights_vals) / w_sum) if w_sum > 0 else 700.0
+    var0 = float(np.sum(weights_vals * (xmax_vals - mu0) ** 2) / w_sum) if w_sum > 0 else 2500.0
+    sig0 = float(np.clip(np.sqrt(max(var0, 1.0)), bounds[0][0] + 0.5, bounds[1][0] - 1.0))
+    mu0 = float(np.clip(mu0, bounds[0][1] + 1.0, bounds[1][1] - 1.0))
+
+    try:
+        popt, pcov = curve_fit(
+            GenGumbelDist,
+            bin_centers,
+            hist_pdf,
+            p0=[sig0, mu0, 1.0],
+            bounds=bounds,
+            maxfev=10000,
+        )
+    except (RuntimeError, ValueError) as exc:
+        print(f"Warning: Generalized Gumbel fit failed ({exc}); skipping fit for this bin.")
+        return None, hist_pdf, np.nan, np.nan, np.nan, np.nan
+
+    sigma_fit, mu_fit, lam_fit = popt
+    lam_safe = max(float(lam_fit), 1e-6)
+    mu_out = (
+        mu_fit
+        + sigma_fit * np.log(lam_safe)
+        - sigma_fit * sp.special.digamma(lam_safe)
+    )
+    sigma_out = sigma_fit * np.sqrt(sp.special.polygamma(1, lam_safe))
+    if np.all(np.isfinite(pcov)):
+        sig_mean = uncertainty_mean_gumbel(popt, pcov)
+        sig_sigma = uncertainty_std_gumbel(popt, pcov)
+    else:
+        sig_mean, sig_sigma = np.nan, np.nan
+    print(f"Fitted parameters: sigma={sigma_out:.2f}, mu={mu_out:.2f}, lam={lam_fit:.2f}")
+    return popt, hist_pdf, mu_out, sig_mean, sigma_out, sig_sigma
+
+
 def visualize_xmaxfits(
     cone_angle,
     min_trigger,
@@ -514,102 +561,42 @@ def visualize_xmaxfits(
     sigma_err_Fe = np.array([])
 
     for i in range(len(E_hist[1]) - 1):
+        bounds = ([1, 1, 0], [1e4, 1e4, 5])
+        bin_centers = (bins[1:] + bins[:-1]) / 2
+        bin_width = bins[1] - bins[0]
+        x_fit = np.linspace(bins[0], bins[-1], 1000)
 
         # =========================================================================
         # PROTON
         print(f"\nProton, {E_hist[1][i]:.2f}<log10(energy)<{E_hist[1][i+1]:.2f}")
-
-        # Get histogram data for protons in this bin
         condition_p = (
             (log10E >= E_hist[1][i])
             * (log10E < E_hist[1][i + 1])
             * (out_primary == "Proton")
         )
-        xmax_p = out_xmax[condition_p]
-        weights_p = out_wgt[condition_p]
-        # hist_p, bin_edges = np.histogram(xmax_p, bins=bins)
-        hist_p, bin_edges = np.histogram(xmax_p, bins=bins, weights=weights_p)
-        bin_centers = (bin_edges[1:] + bin_edges[:-1]) / 2
-        bin_width = bin_edges[1] - bin_edges[0]
-
-        # Normalize histogram to PDF
-        total_area = np.sum(hist_p) * bin_width
-        hist_p_pdf = hist_p / total_area
- 
-        # Fit Generalized Gumbel
-        bounds = ([1, 1, 0], [1e4, 1e4, 5])
-        popt, pcov = curve_fit(GenGumbelDist, bin_centers, hist_p_pdf, p0=[100, 700, 1], bounds=bounds)
-        sigma_fit, mu_fit, lam_fit = popt
-        sigma_mu, sigma_sigma, sigma_lam = np.sqrt(np.diag(pcov))
-
-        mu_fit = (
-            mu_fit
-            + sigma_fit * np.log(lam_fit)
-            - sigma_fit * sp.special.digamma(lam_fit)
+        popt_p, hist_p_pdf, mu_fit_p, sig_mean_p, sigma_fit_p, sig_sigma_p = _fit_gumbel_bin(
+            bins, out_xmax[condition_p], out_wgt[condition_p], bounds
         )
-        mu_p = np.concatenate((mu_p, np.array([mu_fit])))
-        sig_mean = uncertainty_mean_gumbel(popt, pcov)
-        mu_err_p = np.concatenate((mu_err_p, np.array([sig_mean])))
-
-        sigma_fit = sigma_fit * np.sqrt(sp.special.polygamma(1, lam_fit))
-        sigma_p = np.concatenate((sigma_p, np.array([sigma_fit])))
-        sig_sigma = uncertainty_std_gumbel(popt, pcov)
-        sigma_err_p = np.concatenate((sigma_err_p, np.array([sig_sigma])))
-        print(
-            f"Fitted parameters: sigma={sigma_fit:.2f}, mu={mu_fit:.2f}, lam={lam_fit:.2f}"
-        )
-
-        # Generate fitted curve
-        x_fit_p = np.linspace(bin_edges[0], bin_edges[-1], 1000)
-        y_fit_p = GenGumbelDist(x_fit_p, *popt)
+        mu_p = np.concatenate((mu_p, np.array([mu_fit_p])))
+        mu_err_p = np.concatenate((mu_err_p, np.array([sig_mean_p])))
+        sigma_p = np.concatenate((sigma_p, np.array([sigma_fit_p])))
+        sigma_err_p = np.concatenate((sigma_err_p, np.array([sig_sigma_p])))
 
         # =========================================================================
         # IRON
         print(f"\nIron, {E_hist[1][i]:.2f}<log10(energy)<{E_hist[1][i+1]:.2f}")
-
-        # Get histogram data for iron in this bin
         condition_Fe = (
             (log10E >= E_hist[1][i])
             * (log10E < E_hist[1][i + 1])
             * (out_primary == "Iron")
         )
-        xmax_Fe = out_xmax[condition_Fe]
-        weights_Fe = out_wgt[condition_Fe]
-        # hist_Fe, bin_edges = np.histogram(xmax_Fe, bins=bins)
-        hist_Fe, bin_edges = np.histogram(xmax_Fe, bins=bins, weights=weights_Fe)
-        # Bin edges, centers and width should be the same
-        bin_centers = (bin_edges[1:] + bin_edges[:-1]) / 2
-        bin_width = bin_edges[1] - bin_edges[0]
-
-        # Normalize histogram to PDF
-        total_area = np.sum(hist_Fe) * bin_width
-        hist_Fe_pdf = hist_Fe / total_area
-
-        # Fit Generalized Gumbel
-        popt, pcov = curve_fit(
-            GenGumbelDist, bin_centers, hist_Fe_pdf, p0=[100, 700, 1], bounds=bounds
+        popt_Fe, hist_Fe_pdf, mu_fit_Fe, sig_mean_Fe, sigma_fit_Fe, sig_sigma_Fe = _fit_gumbel_bin(
+            bins, out_xmax[condition_Fe], out_wgt[condition_Fe], bounds
         )
-        sigma_fit, mu_fit, lam_fit = popt
-        mu_fit = (
-            mu_fit
-            + sigma_fit * np.log(lam_fit)
-            - sigma_fit * sp.special.digamma(lam_fit)
-        )
-        mu_Fe = np.concatenate((mu_Fe, np.array([mu_fit])))
-        sig_mean = uncertainty_mean_gumbel(popt, pcov)
-        mu_err_Fe = np.concatenate((mu_err_Fe, np.array([sig_mean])))
-
-        sigma_fit = sigma_fit * np.sqrt(sp.special.polygamma(1, lam_fit))
-        sigma_Fe = np.concatenate((sigma_Fe, np.array([sigma_fit])))
-        sig_sigma = uncertainty_std_gumbel(popt, pcov)
-        sigma_err_Fe = np.concatenate((sigma_err_Fe, np.array([sig_sigma])))
-        print(
-            f"Fitted parameters: sigma={sigma_fit:.2f}, mu={mu_fit:.2f}, lam={lam_fit:.2f}"
-        )
-
-        # Generate fitted curve
-        x_fit_Fe = np.linspace(bin_edges[0], bin_edges[-1], 1000)
-        y_fit_Fe = GenGumbelDist(x_fit_Fe, *popt)
+        mu_Fe = np.concatenate((mu_Fe, np.array([mu_fit_Fe])))
+        mu_err_Fe = np.concatenate((mu_err_Fe, np.array([sig_mean_Fe])))
+        sigma_Fe = np.concatenate((sigma_Fe, np.array([sigma_fit_Fe])))
+        sigma_err_Fe = np.concatenate((sigma_err_Fe, np.array([sig_sigma_Fe])))
 
         # =========================================================================
         # Plot histogram and fit
@@ -620,8 +607,10 @@ def visualize_xmaxfits(
         plt.bar(
             bin_centers, hist_Fe_pdf, width=bin_width, alpha=0.5, label="Fe", color="C2"
         )
-        plt.plot(x_fit_p, y_fit_p, ls="-", color="C0", lw=2)
-        plt.plot(x_fit_Fe, y_fit_Fe, ls="-", color="C2", lw=2)
+        if popt_p is not None:
+            plt.plot(x_fit, GenGumbelDist(x_fit, *popt_p), ls="-", color="C0", lw=2)
+        if popt_Fe is not None:
+            plt.plot(x_fit, GenGumbelDist(x_fit, *popt_Fe), ls="-", color="C2", lw=2)
         plt.title(f"Xmax for {E_hist[1][i]:.1f} ≤ log10E < {E_hist[1][i+1]:.1f}")
         plt.xlabel(r"$X_{\rm max} \, (\rm g/cm^2)$")
         plt.ylabel("Normalized PDF")

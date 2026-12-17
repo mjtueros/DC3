@@ -677,14 +677,18 @@ def main():
             farsim_data_path = utils.resolve_ini_path(config_file, farsim_data_path)
         farsim_template = sec.get("FarSimTemplate", fallback="ring_blend_kernel_trace")
         farsim_cache_mode = sec.get("FarSimCacheMode", fallback="raw_unfiltered")
+        farsim_version = sec.get("FarSimVersion", fallback="1.2")
+        farsim_ref_mode = sec.get("FarSimReferenceMode", fallback="Mixed")
         t_init_start = time.perf_counter()
         farsim_library = farsim_mod.InitInterpolator(
             LibraryPath=farsim_data_path,
             trace_mode=trace_mode,
             template=farsim_template,
             cache_mode=farsim_cache_mode,
+            farsim_version=farsim_version,
+            reference_mode=farsim_ref_mode,
         )
-        print(f"FarSim initialized (template='{farsim_template}', cache='{farsim_cache_mode}', mode='{trace_mode}') in {time.perf_counter() - t_init_start:.2f} s.")
+        print(f"FarSim v{farsim_version} initialized (template='{farsim_template}', cache='{farsim_cache_mode}', ref='{farsim_ref_mode}', mode='{trace_mode}') in {time.perf_counter() - t_init_start:.2f} s.")
 
     if not os.path.isfile(showers_db):
         print(

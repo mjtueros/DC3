@@ -18,9 +18,8 @@ from scipy.signal import butter, lfilter
 
 _HERE = Path(__file__).resolve().parent
 _EG_DIR = _HERE.parent
-_FARSIM_ROOT = _HERE / "FarSim" / "FARSim-array-assessment" / "FARSim"
-_FARSIM_PY_SRC = _FARSIM_ROOT / "farsim_py" / "src"
-_FARSIM_WF_SRC = _FARSIM_ROOT / "farsim_waveform_py" / "src"
+_FARSIM_ROOT_V1 = _HERE / "FarSim" / "FARSim-array-assessment" / "FARSim"
+_FARSIM_ROOT_V12 = _HERE / "FarSim1.2" / "FARSim"
 
 VALID_TRACE_MODES = ("efield", "voltage", "adc")
 VALID_CACHE_MODES = ("raw_unfiltered", "50_200MHz")
@@ -28,11 +27,26 @@ VALID_CACHE_MODES = ("raw_unfiltered", "50_200MHz")
 _C_M_PER_NS = 0.299792458
 
 
-def _ensure_farsim_imports():
+def _resolve_farsim_root(farsim_version: str) -> Path:
+    v = str(farsim_version).strip().lower().lstrip("v")
+    if v in ("1", "1.0", "1.0.1"):
+        return _FARSIM_ROOT_V1
+    if v in ("1.2", "1.2.0"):
+        return _FARSIM_ROOT_V12
+    raise ValueError(f"Unknown farsim_version '{farsim_version}'. Use '1' (v1.0.1) or '1.2' (v1.2.0).")
+
+
+def _ensure_farsim_imports(farsim_root: Path):
     """Import FARSimWaveformPredictor, stubbing optional unused deps if absent."""
-    for p in (_FARSIM_PY_SRC, _FARSIM_WF_SRC):
-        if p.is_dir() and str(p) not in sys.path:
-            sys.path.insert(0, str(p))
+    py_src = farsim_root / "farsim_py" / "src"
+    wf_src = farsim_root / "farsim_waveform_py" / "src"
+    # Ensure selected version's src paths sit at the front of sys.path
+    for p in (py_src, wf_src):
+        sp = str(p)
+        if sp in sys.path:
+            sys.path.remove(sp)
+        if p.is_dir():
+            sys.path.insert(0, sp)
 
     if "numba" not in sys.modules:
         try:
@@ -81,6 +95,9 @@ def InitInterpolator(
     trace_mode: str = "efield",
     template: str = "ring_blend_kernel_trace",
     cache_mode: str = "raw_unfiltered",
+    farsim_version: str = "1.2",
+    reference_mode: str = "Mixed",
+    peak_reference: Optional[str] = None,
     rf_params_file: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
@@ -89,8 +106,7 @@ def InitInterpolator(
     Parameters
     ----------
     LibraryPath : str or None, optional
-        Path to FarSim ``data`` directory. Defaults to
-        ``4-DC3EventGenerator/FarSim/FARSim-array-assessment/FARSim/data``.
+        Path to FarSim ``data`` directory. Defaults to the selected ``farsim_version``'s ``data`` directory.
     trace_mode : {"efield", "voltage", "adc"}, optional
         Output trace mode (default ``"efield"``).
     template : str, optional
@@ -98,7 +114,14 @@ def InitInterpolator(
     cache_mode : {"raw_unfiltered", "50_200MHz"} or path, optional
         Peak E-field cache table. ``"raw_unfiltered"`` (default) matches
         broadband ZHAireS E-fields and DC3's ``AntennaResponse``;
-        ``"50_200MHz"`` uses FarSim's default 50-200 MHz mixed cache.
+        ``"50_200MHz"`` uses FarSim's 50-200 MHz cache.
+    farsim_version : {"1", "1.0.1", "1.2", "1.2.0"}, optional
+        Which FarSim bundle to use (default ``"1.2"``).
+    reference_mode : {"Mixed", "Iron", "Proton", "Auto"}, optional
+        FarSim 1.2 reference library mode when ``cache_mode="50_200MHz"``.
+        ``"Auto"`` selects ``Iron`` or ``Proton`` per event.
+    peak_reference : {None, "full", "50_200"}, optional
+        FarSim 1.2 peak normalization mode (auto-detected if None).
     rf_params_file : str or None, optional
         Optional RF-chain parameter JSON used when ``trace_mode`` is
         ``"voltage"`` or ``"adc"``.
@@ -107,10 +130,11 @@ def InitInterpolator(
     if trace_mode_l not in VALID_TRACE_MODES:
         raise ValueError(f"Invalid trace_mode '{trace_mode}'. Must be one of {VALID_TRACE_MODES}.")
 
-    data_root = _FARSIM_ROOT / "data" if LibraryPath is None else Path(os.path.expanduser(LibraryPath))
-    cache_path = _resolve_cache_path(data_root, cache_mode)
+    farsim_root = _resolve_farsim_root(farsim_version)
+    is_v12 = str(farsim_version).strip().lower().lstrip("v") in ("1.2", "1.2.0")
+    data_root = farsim_root / "data" if LibraryPath is None else Path(os.path.expanduser(LibraryPath))
 
-    FARSimWaveformPredictor = _ensure_farsim_imports()
+    FARSimWaveformPredictor = _ensure_farsim_imports(farsim_root)
 
     # Use a 2.048 us (4096 x 0.5 ns) window centered with peak at 0 ns so that
     # DC3's AntennaResponse (2 GHz -> 500 MHz, 2.048 us) maps 1:1 to 1024 samples.
@@ -118,16 +142,58 @@ def InitInterpolator(
     n_samples = 4096
     t_axis_ns = np.arange(n_samples, dtype=float) * dt_ns - 250.0
 
-    predictor = FARSimWaveformPredictor(
-        data_root=data_root,
-        position_efield_cache=cache_path,
-        t_axis_ns=t_axis_ns,
-        template=template,
-    )
-    # Preload field library and empirical ring table once at init.
-    predictor._ensure_library()
-    if predictor.ring_reference == "empirical":
-        predictor._ensure_empirical_ring_table()
+    def _build_predictor(ref_mode_one: str):
+        if is_v12:
+            if cache_mode == "raw_unfiltered":
+                cache_path = _resolve_cache_path(data_root, cache_mode)
+                p = FARSimWaveformPredictor(
+                    data_root=data_root,
+                    position_efield_cache=cache_path,
+                    peak_reference=peak_reference or "full",
+                    reference_mode="Mixed",
+                    t_axis_ns=t_axis_ns,
+                    template=template,
+                )
+            elif cache_mode == "50_200MHz":
+                p = FARSimWaveformPredictor(
+                    data_root=data_root,
+                    peak_reference=peak_reference or "50_200",
+                    reference_mode=ref_mode_one,
+                    t_axis_ns=t_axis_ns,
+                    template=template,
+                )
+            else:
+                cache_path = _resolve_cache_path(data_root, cache_mode)
+                p = FARSimWaveformPredictor(
+                    data_root=data_root,
+                    position_efield_cache=cache_path,
+                    peak_reference=peak_reference,
+                    t_axis_ns=t_axis_ns,
+                    template=template,
+                )
+        else:
+            cache_path = _resolve_cache_path(data_root, cache_mode)
+            p = FARSimWaveformPredictor(
+                data_root=data_root,
+                position_efield_cache=cache_path,
+                t_axis_ns=t_axis_ns,
+                template=template,
+            )
+        p._ensure_library()
+        if p.ring_reference == "empirical":
+            p._ensure_empirical_ring_table()
+        return p
+
+    ref_mode_norm = str(reference_mode).strip()
+    if is_v12 and cache_mode == "50_200MHz" and ref_mode_norm.lower() == "auto":
+        predictors = {
+            "Iron": _build_predictor("Iron"),
+            "Proton": _build_predictor("Proton"),
+        }
+        predictor = predictors["Iron"]
+    else:
+        predictor = _build_predictor(ref_mode_norm if ref_mode_norm.lower() != "auto" else "Mixed")
+        predictors = None
 
     rf_chain = None
     if trace_mode_l in ("voltage", "adc"):
@@ -144,6 +210,9 @@ def InitInterpolator(
 
     return {
         "predictor": predictor,
+        "predictors": predictors,
+        "farsim_version": str(farsim_version),
+        "reference_mode": ref_mode_norm,
         "trace_mode": trace_mode_l,
         "template": template,
         "cache_mode": cache_mode,
@@ -207,9 +276,12 @@ def AntennaInterpolator(
     t_axis_ns = farsim_lib["t_axis_ns"]
     trace_mode = farsim_lib["trace_mode"]
 
+    particle = _normalize_primary(Primary)
+    predictors = farsim_lib.get("predictors")
+    predictor = predictors[particle] if predictors else farsim_lib["predictor"]
     theta_deg = float(Zenith)
     theta_index = int(round(theta_deg)) - 45
-    library = farsim_lib["predictor"]._ensure_library()
+    library = predictor._ensure_library()
     if theta_index < 0 or theta_index >= library.eg_total.shape[1]:
         # Outside FarSim's 45-89 deg library range: return zero traces.
         n_out = 1024 if trace_mode in ("voltage", "adc") else len(t_axis_ns)
@@ -218,8 +290,6 @@ def AntennaInterpolator(
         traces_zero[:, 0, :] = (np.arange(n_out, dtype=float) * dt_out - 250.0)[None, :]
         return (traces_zero, None) if return_stats else traces_zero
 
-    particle = _normalize_primary(Primary)
-    predictor = farsim_lib["predictor"]
     z_rel = float(np.mean(ant_pos[:, 2]) - float(Altitude)) if n_ants > 0 else 0.0
 
     preds = predictor.predict_fixed_shower_points(

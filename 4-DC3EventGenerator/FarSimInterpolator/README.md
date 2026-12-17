@@ -1,42 +1,20 @@
 # FarSim Interpolator & RF Chain for DC3 Event Generator
 
-This module integrates **FARSim** (`FARSim-array-assessment` v1.0.1) into the DC3 Event Generator as both an electric-field waveform estimator (`FarSimInterpolator/AntennaInterpolator2.py`) and a standalone antenna/RF-chain wrapper (`../FarSimAntennaResponse.py`).
+This module integrates **FARSim** (`v1.2.0` by default, with `v1.0.1` selectable via `FarSimVersion`) into the DC3 Event Generator as both an electric-field waveform estimator (`FarSimInterpolator/AntennaInterpolator2.py`) and a standalone antenna/RF-chain wrapper (`../FarSimAntennaResponse.py`).
 
 ## Overview
 
-- **`FarSim/FARSim-array-assessment/`** (External repository [`JuliusErv1ng/FARSim-array-assessment`](https://github.com/JuliusErv1ng/FARSim-array-assessment), gitignored by DC3): Core `farsim_py` lateral peak-field library, `farsim_waveform_py` (`FARSimWaveformPredictor`), and `native_rfchain` (`batch_forward_rfchain_save_mat.py`).
-- **`FarSim/release/02_阵列特性评估/FARSim/`** (gitignored by DC3): Release bundle providing the `.mat` peak-field caches, `.npz` kernel waveform models, and `responses/default/` (`EFL_data.mat`, `.s2p`, `Z_ant_3.2m.csv`), symlinked into `FarSim/FARSim-array-assessment/FARSim/`.
+- **`FarSim1.2/FARSim/`** (v1.2.0 release bundle, gitignored by DC3): Default self-contained FARSim installation with `cKDTree` acceleration, shared `Delaunay` ground triangulation, per-primary reference libraries (`Iron`, `Proton`, `Mixed`), `50_200` in-band peak scaling, and `responses/default/`.
+- **`FarSim/FARSim-array-assessment/`** & **`FarSim/release/`** (v1.0.1, gitignored by DC3): Legacy v1.0.1 installation (selectable with `FarSimVersion = 1`).
 - **`AntennaInterpolator2.py`** (DC3): In-memory wrapper (`InitInterpolator`, `AntennaInterpolator`, `TriggeredAntennas`) matching `RadioMorphing2` and `ArseneEmulator`.
 - **`../FarSimAntennaResponse.py`** (DC3): Standalone wrapper around `RFChainLengthNAdapter` (`native` backend) that converts `(N, 3, n_samples)` E-fields (from FarSim, RM1, RM2, Arsene, or ZHAireS `a*.trace`) into `voltage` (µV) or `adc` counts.
 
 ## Installing FarSim (External to DC3)
 
-`FarSim/` is ignored by DC3's `.gitignore` so the upstream repository and large data/model files remain outside DC3 version control.
+Both `FarSim/` and `FarSim1.2/` are ignored by DC3's `.gitignore` so the external packages and large data/model files remain outside DC3 version control.
 
-1. **Create `FarSim/` and clone the upstream repository**:
-   ```bash
-   mkdir -p 4-DC3EventGenerator/FarSimInterpolator/FarSim
-   cd 4-DC3EventGenerator/FarSimInterpolator/FarSim
-   git clone https://github.com/JuliusErv1ng/FARSim-array-assessment.git
-   ```
-
-2. **Download and unpack the release bundle** from [FARSim Releases](https://github.com/JuliusErv1ng/FARSim-array-assessment/releases) into `4-DC3EventGenerator/FarSimInterpolator/FarSim/release/` (so `release/02_阵列特性评估/FARSim/` exists).
-
-3. **Symlink the data, models, and RF-chain responses** into `FARSim-array-assessment/FARSim/` (so upstream FarSim code stays unmodified):
-   ```bash
-   cd 4-DC3EventGenerator/FarSimInterpolator/FarSim/FARSim-array-assessment/FARSim
-   ln -sfn ../../../release/02_阵列特性评估/FARSim/data/farsim_equal_prior_four_arm_50_200MHz.mat data/farsim_equal_prior_four_arm_50_200MHz.mat
-   ln -sfn ../../../release/02_阵列特性评估/FARSim/data/Flux.xlsx data/Flux.xlsx
-   ln -sfn ../../../release/02_阵列特性评估/FARSim/data/position\&efield_raw_unfiltered.mat data/position\&efield_raw_unfiltered.mat
-   ln -sfn ../../../release/02_阵列特性评估/FARSim/data/pulse_width_metrics_raw.csv data/pulse_width_metrics_raw.csv
-   ln -sfn ../../../release/02_阵列特性评估/FARSim/data/xmax2energy.mat data/xmax2energy.mat
-   mkdir -p farsim_waveform_py/models
-   ln -sfn ../../../../release/02_阵列特性评估/FARSim/farsim_waveform_py/models/kernel_trace_template_model_raw_full2500_1999x05ns.npz farsim_waveform_py/models/kernel_trace_template_model_raw_1999x05ns.npz
-   ln -sfn ../../../../release/02_阵列特性评估/FARSim/farsim_waveform_py/models/kernel_trace_template_model_ring_focused_full2500_1999x05ns.npz farsim_waveform_py/models/kernel_trace_template_model_ring_focused_1999x05ns.npz
-   ln -sfn ../../release/02_阵列特性评估/FARSim/responses responses
-   ```
-
-   *(Note: `AntennaInterpolator2.py` and `FarSimAntennaResponse.py` provide lightweight stubs for `numba` and `joblib` if absent, so FarSim runs directly in DC3's system Python 3 alongside `numpy`, `scipy`, `pandas`, `h5py`, and `openpyxl`.)*
+- **v1.2.0 (Recommended, Default)**: Download `FARSim-array-assessment-v1.2.0.zip` from [FARSim Releases](https://github.com/JuliusErv1ng/FARSim-array-assessment/releases) and unpack it into `4-DC3EventGenerator/FarSimInterpolator/FarSim1.2/` so `FarSim1.2/FARSim/` exists (no symlinks required).
+- **v1.0.1 (Optional, for `FarSimVersion = 1`)**: Clone `FARSim-array-assessment` into `FarSim/` and symlink the v1.0.0 release `data/`, `models/`, and `responses/` into `FarSim/FARSim-array-assessment/FARSim/`.
 
 ## Native Trace Windows & Sampling Rates
 
@@ -53,14 +31,18 @@ This module integrates **FARSim** (`FARSim-array-assessment` v1.0.1) into the DC
 ```ini
 [EventGenerator]
 Interpolator = FarSim
+FarSimVersion = 1.2
 FarSimTraceMode = efield
 FarSimTemplate = ring_blend_kernel_trace
 FarSimCacheMode = raw_unfiltered
+FarSimReferenceMode = Mixed
 # Optional window/rate standardization:
 # t_pre = 250
 # t_post = 750
 # sampling_rate = 500e6
 ```
 
-- `FarSimCacheMode`: `"raw_unfiltered"` (default, uses `position&efield_raw_unfiltered.mat` to match broadband ZHAireS E-fields and `AntennaResponse.py`) or `"50_200MHz"` (uses `farsim_equal_prior_four_arm_50_200MHz.mat`).
+- `FarSimVersion`: `"1.2"` (default, v1.2.0) or `"1"` (v1.0.1).
+- `FarSimCacheMode`: `"raw_unfiltered"` (default, uses `position&efield_raw_unfiltered.mat` with `peak_reference="full"`) or `"50_200MHz"` (uses FarSim's 50–200 MHz cache with `peak_reference="50_200"` in v1.2).
+- `FarSimReferenceMode` (v1.2 with `50_200MHz`): `"Mixed"` (default), `"Iron"`, `"Proton"`, or `"Auto"` (selects `Iron`/`Proton` per event).
 - **Zenith coverage**: `45°–89°` (events outside this range return zero traces).
