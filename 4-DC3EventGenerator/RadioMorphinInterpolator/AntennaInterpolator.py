@@ -187,7 +187,7 @@ def TriggeredAntennas(
     Lowcut=30e6,
     Highcut=80e6,
     fs=2e9,
-    trigger_mode="threshold",
+    trigger_mode="absolute_threshold",
     trigger_channel="modulus",
 ):
     """Identify triggered antennas using the shared DC3 TriggerEvaluator."""

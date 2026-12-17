@@ -3,8 +3,9 @@ Shared trigger evaluation module for DC3 Event Generator and all interpolators.
 
 Supports:
   - trigger_mode:
-      * "threshold" : amplitude threshold crossing on the selected channel rule
-      * "FLT0"      : reserved hook for the GRAND hardware FLT0 trigger model
+      * "absolute_threshold" : amplitude threshold crossing on |trace| (default; alias: "threshold")
+      * "positive_threshold" : amplitude threshold crossing on positive peaks only (trace > threshold)
+      * "FLT0"               : reserved hook for the GRAND hardware FLT0 trigger model
   - trigger_channel:
       * "modulus"          : 3D vector norm sqrt(x^2 + y^2 + z^2) > threshold
       * "any_channel"      : at least 1 of (x, y, z) has |v| > threshold
@@ -28,7 +29,7 @@ from typing import List, Optional, Sequence, Tuple
 import numpy as np
 from scipy.signal import butter, lfilter
 
-VALID_TRIGGER_MODES = ("threshold", "FLT0")
+VALID_TRIGGER_MODES = ("absolute_threshold", "positive_threshold", "FLT0")
 
 VALID_TRIGGER_CHANNELS = (
     "modulus",
@@ -43,7 +44,11 @@ VALID_TRIGGER_CHANNELS = (
 )
 
 _MODE_LOOKUP = {
-    "threshold": "threshold",
+    "absolute_threshold": "absolute_threshold",
+    "abs_threshold": "absolute_threshold",
+    "threshold": "absolute_threshold",
+    "positive_threshold": "positive_threshold",
+    "pos_threshold": "positive_threshold",
     "flt0": "FLT0",
 }
 
@@ -72,7 +77,7 @@ _CHANNEL_LOOKUP = {
 
 def normalize_trigger_mode(mode: Optional[str]) -> str:
     """Validate and canonicalize ``trigger_mode``."""
-    raw = "threshold" if mode is None else str(mode).strip()
+    raw = "absolute_threshold" if mode is None else str(mode).strip()
     key = raw.lower()
     if key not in _MODE_LOOKUP:
         raise ValueError(
@@ -120,7 +125,7 @@ def _evaluate_flt0(
     """Placeholder hook for the future GRAND hardware FLT0 trigger evaluator."""
     raise NotImplementedError(
         "trigger_mode='FLT0' is reserved for the GRAND hardware FLT0 trigger model "
-        "and is not yet implemented. Use trigger_mode='threshold'."
+        "and is not yet implemented. Use trigger_mode='absolute_threshold' or 'positive_threshold'."
     )
 
 
@@ -128,7 +133,7 @@ def evaluate_traces_trigger(
     traces: np.ndarray,
     antenna_ids: Sequence[int],
     threshold: float = 12.0,
-    trigger_mode: str = "threshold",
+    trigger_mode: str = "absolute_threshold",
     trigger_channel: str = "modulus",
     filter_traces: bool = False,
     lowcut: float = 30e6,
@@ -188,8 +193,8 @@ def evaluate_traces_trigger(
         trigger_times = [_first_crossing_time(t_all[i], mod[i], threshold) for i in hit_indices]
         return triggered_ids, amplitudes, trigger_times
 
-    abs_c = np.abs(comps)  # (N, 3, n_samples)
-    peaks = np.max(abs_c, axis=2)  # (N, 3): [px, py, pz]
+    vals = np.abs(comps) if mode == "absolute_threshold" else comps  # (N, 3, n_samples)
+    peaks = np.max(vals, axis=2)  # (N, 3): [px, py, pz]
 
     if channel == "any_channel":
         metrics = np.max(peaks, axis=1)
@@ -218,7 +223,7 @@ def evaluate_traces_trigger(
 
     for i in hit_indices:
         ti = t_all[i]
-        ai = abs_c[i]  # (3, n_samples)
+        ai = vals[i]  # (3, n_samples)
         if channel == "any_channel":
             crossed = (ai[0] > threshold) | (ai[1] > threshold) | (ai[2] > threshold)
             t_trig = float(ti[int(np.argmax(crossed))])

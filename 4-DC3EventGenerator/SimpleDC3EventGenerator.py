@@ -372,7 +372,7 @@ EVENT_TABLES_SQL = """
 # only recorded when it is not 0, so a database without it was written with the whole hexagon.
 SETTING_DEFAULTS = {
     "hex_inner": "0.0",
-    "trigger_mode": "threshold",
+    "trigger_mode": "absolute_threshold",
     "trigger_channel": "modulus",
 }
 
@@ -618,7 +618,7 @@ def main():
     RadioMorphingPath = sec.get("PathToRadioMorphingInstallation")
     threshold = sec.getfloat("threshold", fallback=12.0)
     try:
-        trigger_mode = normalize_trigger_mode(sec.get("trigger_mode", fallback="threshold"))
+        trigger_mode = normalize_trigger_mode(sec.get("trigger_mode", fallback="absolute_threshold"))
         trigger_channel = normalize_trigger_channel(sec.get("trigger_channel", fallback="modulus"))
     except ValueError as exc:
         print(f"ERROR: {exc}")
@@ -626,7 +626,7 @@ def main():
     if trigger_mode == "FLT0":
         print(
             "ERROR: trigger_mode='FLT0' is reserved for the future GRAND hardware FLT0 "
-            "trigger model and is not yet implemented. Use trigger_mode = threshold."
+            "trigger model and is not yet implemented. Use trigger_mode = absolute_threshold or positive_threshold."
         )
         sys.exit(1)
     n_workers = sec.getint("n_workers", fallback=1)

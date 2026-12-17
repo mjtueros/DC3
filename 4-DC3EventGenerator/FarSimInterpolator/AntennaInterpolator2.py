@@ -403,7 +403,7 @@ def TriggeredAntennas(
     Lowcut: float = 30e6,
     Highcut: float = 80e6,
     fs: float = 2e9,
-    trigger_mode: str = "threshold",
+    trigger_mode: str = "absolute_threshold",
     trigger_channel: str = "modulus",
 ) -> Tuple[List[int], List[float], List[Optional[float]]]:
     """Identify triggered antennas using the shared DC3 TriggerEvaluator."""
