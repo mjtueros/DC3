@@ -30,6 +30,7 @@ def InitInterpolator(
     LibraryPath: Optional[str] = None,
     trace_mode: str = "efield",
     rf_params_file: Optional[str] = None,
+    sampling_rate_hz: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
     Load the RadioMorphing2 reference library into memory once.
@@ -65,7 +66,14 @@ def InitInterpolator(
     LibraryPath = os.path.expanduser(LibraryPath)
 
     rm_mode = "efield" if trace_mode_l in ("voltage", "adc") else trace_mode_l
-    rm_lib = init_radiomorphing(LibraryPath, trace_mode=rm_mode)
+    if trace_mode_l in ("voltage", "adc"):
+        # In voltage/adc mode, ArseneRF outputs 500 MHz (0-250 MHz band), so RM2
+        # defaults to interpolating directly at 500 MHz unless overridden.
+        rm_fs_hz = float(sampling_rate_hz) if sampling_rate_hz is not None else 5e8
+    else:
+        rm_fs_hz = float(sampling_rate_hz) if sampling_rate_hz is not None else None
+
+    rm_lib = init_radiomorphing(LibraryPath, trace_mode=rm_mode, sampling_rate_hz=rm_fs_hz)
     rm_lib["_dc3_trace_mode"] = trace_mode_l
     if trace_mode_l in ("voltage", "adc"):
         import sys
@@ -76,7 +84,7 @@ def InitInterpolator(
 
         rm_lib["_rf_chain"] = init_antenna_response(
             rf_params_file=rf_params_file,
-            input_sampling_freq_hz=2e9,
+            input_sampling_freq_hz=rm_fs_hz,
             out_sampling_freq_hz=5e8,
             duration_s=2.048e-6,
         )
@@ -166,10 +174,10 @@ def AntennaInterpolator(
     vout = apply_antenna_response(
         rf_chain, traces_ef[:, 1:, :], AntennaPositions, xmax_pos, mode=dc3_mode
     )
-    n_keep = max(1, min(vout.shape[-1], int(round(traces_ef.shape[-1] * rf_chain["out_sampling_freq"] / rf_chain["input_sampling_freq"]))))
+    n_keep = vout.shape[-1]
     dt_out_ns = 1e9 / rf_chain["out_sampling_freq"]
     t_out = traces_ef[:, 0, 0:1] + np.arange(n_keep, dtype=float)[None, :] * dt_out_ns
-    traces_out = np.concatenate([t_out[:, None, :], vout[:, :, :n_keep]], axis=1)
+    traces_out = np.concatenate([t_out[:, None, :], vout], axis=1)
     if return_stats:
         return traces_out, rm_stats
     return traces_out
@@ -194,46 +202,25 @@ def TriggeredAntennas(
     Lowcut: float = 30e6,
     Highcut: float = 80e6,
     fs: float = 2e9,
+    trigger_mode: str = "absolute_threshold",
+    trigger_channel: str = "modulus",
 ) -> Tuple[List[int], List[float], List[Optional[float]]]:
-    """
-    Identify antennas whose peak electric-field magnitude exceeds ``Threshold``.
+    """Identify triggered antennas using the shared DC3 TriggerEvaluator."""
+    import sys
 
-    Parameters
-    ----------
-    IndividualTraces : np.ndarray, shape (N, 4, ntbins)
-        Output from ``AntennaInterpolator``.
-    AntennaID : sequence of int
-        Antenna IDs matching the first axis of ``IndividualTraces``.
-    Threshold : float, optional
-        Trigger threshold in ``uV/m`` (default ``12.0``).
-    Filter : bool, optional
-        Apply Butterworth bandpass filter before computing peak amplitude.
-    Lowcut, Highcut, fs : float, optional
-        Filter corner frequencies and sampling frequency in Hz.
+    _ev_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if _ev_dir not in sys.path:
+        sys.path.insert(0, _ev_dir)
+    from TriggerEvaluator import evaluate_traces_trigger
 
-    Returns
-    -------
-    triggered_ids : list of int
-    amplitudes : list of float
-    trigger_times : list of float
-        Time (ns) when ``|E|`` first exceeds ``Threshold`` for each triggered
-        antenna.
-    """
-    triggered = []
-    amplitudes = []
-    trigger_times = []
-    for i in range(len(IndividualTraces)):
-        t, ex, ey, ez = IndividualTraces[i]
-        if Filter:
-            ex = ButterFilter(ex, Lowcut, Highcut, fs)
-            ey = ButterFilter(ey, Lowcut, Highcut, fs)
-            ez = ButterFilter(ez, Lowcut, Highcut, fs)
-
-        module = np.sqrt(ex**2 + ey**2 + ez**2)
-        peak = float(np.max(module))
-        if peak > Threshold:
-            trig_sample = int(np.argmax(module > Threshold))
-            triggered.append(int(AntennaID[i]))
-            amplitudes.append(peak)
-            trigger_times.append(float(t[trig_sample]))
-    return triggered, amplitudes, trigger_times
+    return evaluate_traces_trigger(
+        IndividualTraces,
+        AntennaID,
+        threshold=Threshold,
+        trigger_mode=trigger_mode,
+        trigger_channel=trigger_channel,
+        filter_traces=bool(Filter),
+        lowcut=Lowcut,
+        highcut=Highcut,
+        fs=fs,
+    )

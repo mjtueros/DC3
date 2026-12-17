@@ -120,12 +120,13 @@ def load_event_rates(db_path: str) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 
 def load_hex_and_natural_cores(db_path: str):
-    """Load tested cores with hexagonal radius, ShowerWeight, NaturalRate_per_yr, EventID, and RunSettings."""
+    """Load tested cores with hexagonal radius, ShowerWeight, NaturalWeight, NaturalRate_per_yr, EventID, and RunSettings."""
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     rows = conn.execute(
         """
         SELECT t.Core_N, t.Core_W, t.Triggered,
-               e.ShowerWeight, e.NaturalRate_per_yr, e.Triggers, e.EventID, e.Zenith_Deg
+               e.ShowerWeight, e.NaturalRate_per_yr, e.Triggers, e.EventID, e.Zenith_Deg,
+               e.ShowerName, e.Tries
         FROM TestedCores t
         JOIN Events e ON t.EventID = e.EventID
         """
@@ -133,7 +134,7 @@ def load_hex_and_natural_cores(db_path: str):
     rs_map = dict(conn.execute("SELECT Name, Value FROM RunSettings").fetchall())
     conn.close()
 
-    arr = np.asarray(rows, dtype=np.float64)
+    arr = np.asarray([r[:8] for r in rows], dtype=np.float64)
     center_n = float(rs_map.get("center_n", 0.0))
     center_w = float(rs_map.get("center_w", 0.0))
     hex_size_km = float(rs_map.get("hex_size", 7000.0)) / 1000.0
@@ -142,10 +143,32 @@ def load_hex_and_natural_cores(db_path: str):
     area_km2 = Hexagon.area_km2(hex_size_km * 1000.0, hex_inner_km * 1000.0)
     hex_r_km = Hexagon.hex_radius(arr[:, 0] - center_n, arr[:, 1] - center_w) / 1000.0
 
+    # Load pre-trigger NaturalWeight from showers_db if reachable (needed for flux-weighted exposure)
+    nat_weights_map = {}
+    showers_db_rel = rs_map.get("showers_db")
+    if showers_db_rel:
+        cand = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(db_path)), showers_db_rel))
+        if os.path.isfile(cand):
+            sconn = sqlite3.connect(f"file:{cand}?mode=ro", uri=True)
+            try:
+                nat_weights_map = dict(sconn.execute("SELECT ShowerName, NaturalWeight FROM Showers").fetchall())
+            except sqlite3.OperationalError:
+                pass
+            sconn.close()
+
+    nat_w = np.zeros(len(rows), dtype=np.float64)
+    for idx, r in enumerate(rows):
+        sh_name = r[8]
+        if sh_name in nat_weights_map and nat_weights_map[sh_name] is not None:
+            nat_w[idx] = float(nat_weights_map[sh_name])
+        elif r[4] is not None and r[5] and r[5] > 0 and r[9] and r[9] > 0 and area_km2 > 0:
+            nat_w[idx] = float(r[4]) / (area_km2 * (float(r[5]) / float(r[9])) / reuse)
+
     return {
         "hex_r_km": hex_r_km,
         "triggered": arr[:, 2].astype(bool),
         "shower_weight": arr[:, 3],
+        "natural_weight": nat_w,
         "natural_rate_yr": arr[:, 4],
         "triggers": arr[:, 5],
         "event_id": arr[:, 6].astype(np.int64),
@@ -964,10 +987,11 @@ def plot_expected_events_vs_hex_radius(hex_data: dict, out_path: str, n_bins: in
 
 
 def plot_exposure_vs_hex_radius(hex_data: dict, out_path: str, n_bins: int = 10) -> None:
-    """Plot 3-month exposure (km^2 yr sr) and effective area vs hexagonal radius in 10 bins."""
+    """Plot flux-weighted 3-month exposure (km^2 yr sr) and effective area vs hexagonal radius in 10 bins."""
     hex_r_km = hex_data["hex_r_km"]
     trig = hex_data["triggered"]
-    sw = hex_data["shower_weight"]
+    nw = hex_data.get("natural_weight")
+    sw = nw if (nw is not None and float(np.sum(nw)) > 0.0) else hex_data["shower_weight"]
     zen = hex_data["zenith_deg"]
     r_edges = np.linspace(hex_data["hex_inner_km"], hex_data["hex_size_km"], n_bins + 1)
     r_centers = 0.5 * (r_edges[:-1] + r_edges[1:])
@@ -975,7 +999,8 @@ def plot_exposure_vs_hex_radius(hex_data: dict, out_path: str, n_bins: int = 10)
 
     theta_min = math.radians(float(np.min(zen)))
     theta_max = math.radians(float(np.max(zen)))
-    solid_angle_sr = 2.0 * math.pi * (math.cos(theta_min) - math.cos(theta_max))
+    # Projected solid angle onto horizontal ground: int 2*pi*sin(theta)*cos(theta) dtheta
+    solid_angle_sr = math.pi * (math.sin(theta_max) ** 2 - math.sin(theta_min) ** 2)
     t_yr = 0.25  # 3 months
 
     ring_area_km2 = np.array([
@@ -1001,7 +1026,7 @@ def plot_exposure_vs_hex_radius(hex_data: dict, out_path: str, n_bins: int = 10)
     ax1.set_xticklabels([f"{x:.1f}" for x in r_edges], fontsize=9)
     ax1.set_xlabel("Hexagonal Radius (km)")
     ax1.set_ylabel("Differential 3-Month Exposure (km² yr sr)")
-    ax1.set_title(f"Differential Exposure per Ring ($\\Delta\\Omega = {solid_angle_sr:.2f}$ sr, $T = 0.25$ yr)")
+    ax1.set_title(f"Differential Exposure per Ring ($\\Delta\\Omega_{{\\mathrm{{proj}}}} = {solid_angle_sr:.2f}$ sr, $T = 0.25$ yr)")
     ax1.grid(True, linestyle="--", alpha=0.35)
 
     ax1b = ax1.twinx()

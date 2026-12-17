@@ -20,19 +20,32 @@ from typing import Any, Dict, Optional, Tuple
 import numpy as np
 
 _HERE = Path(__file__).resolve().parent
-_FARSIM_ROOT = _HERE / "FarSimInterpolator" / "FarSim" / "FARSim-array-assessment" / "FARSim"
-_FARSIM_PY_SRC = _FARSIM_ROOT / "farsim_py" / "src"
-_FARSIM_WF_SRC = _FARSIM_ROOT / "farsim_waveform_py" / "src"
+_FARSIM_ROOT_V1 = _HERE / "FarSimInterpolator" / "FarSim" / "FARSim-array-assessment" / "FARSim"
+_FARSIM_ROOT_V12 = _HERE / "FarSimInterpolator" / "FarSim1.2" / "FARSim"
 
 # 14-bit +/- 0.9 V ADC scaling (matches DU_response_computation.voltage_to_adc)
 _ADC_FULL_SCALE_UV = 0.9e6
 _ADC_HALF_RANGE = 8192.0
 
 
-def _ensure_farsim_rfchain_imports():
-    for p in (_FARSIM_PY_SRC, _FARSIM_WF_SRC):
-        if p.is_dir() and str(p) not in sys.path:
-            sys.path.insert(0, str(p))
+def _resolve_farsim_root(farsim_version: str) -> Path:
+    v = str(farsim_version).strip().lower().lstrip("v")
+    if v in ("1", "1.0", "1.0.1"):
+        return _FARSIM_ROOT_V1
+    if v in ("1.2", "1.2.0"):
+        return _FARSIM_ROOT_V12
+    raise ValueError(f"Unknown farsim_version '{farsim_version}'. Use '1' (v1.0.1) or '1.2' (v1.2.0).")
+
+
+def _ensure_farsim_rfchain_imports(farsim_root: Path):
+    py_src = farsim_root / "farsim_py" / "src"
+    wf_src = farsim_root / "farsim_waveform_py" / "src"
+    for p in (py_src, wf_src):
+        sp = str(p)
+        if sp in sys.path:
+            sys.path.remove(sp)
+        if p.is_dir():
+            sys.path.insert(0, sp)
 
     if "numba" not in sys.modules:
         try:
@@ -59,6 +72,7 @@ def _ensure_farsim_rfchain_imports():
 
 def init_farsim_antenna_response(
     backend: str = "native",
+    farsim_version: str = "1.2",
     noise_galactic: bool = False,
     noise_inner: bool = False,
     apply_digital_filter: bool = False,
@@ -72,8 +86,9 @@ def init_farsim_antenna_response(
     """
     Initialize FarSim's ``RFChainLengthNAdapter`` into memory once.
     """
-    RFChainLengthNAdapter, apply_adc_iir_fir = _ensure_farsim_rfchain_imports()
-    params_dir = _FARSIM_ROOT / "responses" / "default"
+    farsim_root = _resolve_farsim_root(farsim_version)
+    RFChainLengthNAdapter, apply_adc_iir_fir = _ensure_farsim_rfchain_imports(farsim_root)
+    params_dir = farsim_root / "responses" / "default"
     adapter = RFChainLengthNAdapter(
         backend=backend,
         params_dir=params_dir,
@@ -362,6 +377,7 @@ def main() -> None:
     parser.add_argument("mode", nargs="?", choices=["voltage", "adc"], default="voltage", help="Output trace mode (for SQLite input).")
     parser.add_argument("-o", "--out-sqlite", default=None, help="Output SQLite path (for SQLite input).")
     parser.add_argument("--backend", choices=["native", "lengthn"], default="native")
+    parser.add_argument("--farsim-version", default="1.2", help="FarSim version: 1 (v1.0.1) or 1.2 (v1.2.0, default).")
     parser.add_argument("--noise-galactic", action="store_true")
     parser.add_argument("--noise-inner", action="store_true")
     parser.add_argument("--digital-filter", action="store_true")
@@ -370,6 +386,7 @@ def main() -> None:
 
     rf_chain = init_farsim_antenna_response(
         backend=args.backend,
+        farsim_version=args.farsim_version,
         noise_galactic=args.noise_galactic,
         noise_inner=args.noise_inner,
         apply_digital_filter=args.digital_filter,
