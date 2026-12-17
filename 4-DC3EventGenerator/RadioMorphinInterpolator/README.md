@@ -99,13 +99,13 @@ For each tested shower core position:
 | Mode / RF Chain | Length | Sampling Rate (`dt`) | `t_pre` | `t_post` |
 | :--- | :--- | :--- | :--- | :--- |
 | `RM1` `efield` | `1999` | `2000.0 MHz` (`0.50 ns`) | `~247.0 ns` | `~752.0 ns` |
-| `RM1` `voltage` / `adc` (DC3 `AntennaResponse.py`) | `500` | `500.0 MHz` (`2.00 ns`) | `~312.0 ns` | `~686.0 ns` |
+| `RM1` `voltage` / `adc` (DC3 `AntennaResponse.py`) | `1024` | `500.0 MHz` (`2.00 ns`) | `~292–312 ns` | `~1734–1754 ns` |
 | `RM1` `voltage` / `adc` (`FarSimAntennaResponse.py`) | `667` | `666.7 MHz` (`1.50 ns`) | `~303.0 ns` | `~696.0 ns` |
 | `RM2` `efield` | `1999` | `2000.0 MHz` (`0.50 ns`) | `~247.5 ns` | `~751.5 ns` |
-| `RM2` `voltage` / `adc` (DC3 `AntennaResponse.py`) | `500` | `500.0 MHz` (`2.00 ns`) | `~312.0 ns` | `~686.0 ns` |
+| `RM2` `voltage` / `adc` (DC3 `AntennaResponse.py`) | `1024` | `500.0 MHz` (`2.00 ns`) | `~292–312 ns` | `~1734–1754 ns` |
 | `RM2` `voltage` / `adc` (`FarSimAntennaResponse.py`) | `666` | `666.7 MHz` (`1.50 ns`) | `~303.0 ns` | `~694.5 ns` |
 
-For `2 GHz` inputs, DC3's `AntennaResponse.py` zero-pads to `4096` samples (`2.048 µs`), downsamples in frequency domain to `500 MHz`, and trims back to `500` samples (`1 µs`), whereas `FarSimAntennaResponse.py` applies an FFT bandpass taper and decimates by `3` in the time domain to `666.7 MHz`. Use `t_pre`, `t_post`, and `sampling_rate` in `[EventGenerator]` to standardize saved traces.
+For `2 GHz` inputs, DC3's `AntennaResponse.py` zero-pads to `4096` samples (`2.048 µs`) and downsamples in the frequency domain to `500 MHz` (`1024` samples, matching `ArseneEmulator` and `FarSim`), whereas `FarSimAntennaResponse.py` applies an FFT bandpass taper and decimates by `3` in the time domain to `666.7 MHz` (`666` samples for `1999`-sample inputs). Use `t_pre`, `t_post`, and `sampling_rate` in `[EventGenerator]` to standardize saved traces.
 
 ---
 

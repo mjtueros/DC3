@@ -71,26 +71,34 @@ def init_antenna_response(
         params_rf["source_path"] = ant_dir
     if not os.path.isdir(params_rf.get("source_path_leffs", "")):
         params_rf["source_path_leffs"] = ant_dir
+    fs_in = float(input_sampling_freq_hz)
+    fs_out = float(out_sampling_freq_hz)
+    duration = float(duration_s)
+    fs_work = min(fs_in, fs_out)
+
     params_rf["s_parameters_path"] = "./electronics2"
-    params_rf["input_sampling_freq"] = float(input_sampling_freq_hz)
-    params_rf["out_sampling_freq"] = float(out_sampling_freq_hz)
-    params_rf["duration"] = float(duration_s)
+    params_rf["input_sampling_freq"] = fs_work
+    params_rf["out_sampling_freq"] = fs_out
+    params_rf["duration"] = duration
     params_rf.setdefault("altitude", float(altitude_m))
 
     loaded = mods["load_input_params_from_dict"](params_rf)
     # load_input_params_from_dict returns 16 items; tf, t_SN, t_EW, t_Z are the last 4.
     tf, t_sn, t_ew, t_z = loaded[-4:]
-    n_in = int(round(float(input_sampling_freq_hz) * float(duration_s)))
-    n_out = int(round(float(out_sampling_freq_hz) * float(duration_s)))
+    n_in = int(round(fs_in * duration))
+    n_out = int(round(fs_out * duration))
+    n_work = int(round(fs_work * duration))
 
     return {
         "mods": mods,
         "rf_params_file": str(params_path),
-        "input_sampling_freq": float(input_sampling_freq_hz),
-        "out_sampling_freq": float(out_sampling_freq_hz),
-        "duration": float(duration_s),
+        "input_sampling_freq": fs_in,
+        "out_sampling_freq": fs_out,
+        "work_sampling_freq": fs_work,
+        "duration": duration,
         "n_in": n_in,
         "n_out": n_out,
+        "n_work": n_work,
         "tf": tf,
         "t_sn": t_sn,
         "t_ew": t_ew,
@@ -105,6 +113,7 @@ def apply_antenna_response(
     xmax_pos: np.ndarray,
     mode: str = "voltage",
     is_fourier: bool = False,
+    input_sampling_freq_hz: Optional[float] = None,
 ) -> np.ndarray:
     """
     Convert 3D E-field traces (N, 3, n_samples) in uV/m to voltage (uV) or ADC.
@@ -127,10 +136,13 @@ def apply_antenna_response(
         raise ValueError(f"Unsupported antenna response mode '{mode}'. Must be 'voltage' or 'adc'.")
 
     mods = rf_chain["mods"]
-    n_in = rf_chain["n_in"]
-    fs_in = rf_chain["input_sampling_freq"]
-    fs_out = rf_chain["out_sampling_freq"]
     duration = rf_chain["duration"]
+    fs_in = float(input_sampling_freq_hz) if input_sampling_freq_hz is not None else rf_chain["input_sampling_freq"]
+    n_in = int(round(fs_in * duration)) if input_sampling_freq_hz is not None else rf_chain["n_in"]
+    fs_out = rf_chain["out_sampling_freq"]
+    fs_work = rf_chain.get("work_sampling_freq", min(fs_in, fs_out))
+    n_work = rf_chain.get("n_work", int(round(fs_work * duration)))
+    n_work_bins = n_work // 2 + 1
 
     if is_fourier:
         efield_fft = efield
@@ -145,6 +157,9 @@ def apply_antenna_response(
             efield_td = efield
         efield_fft = np.fft.rfft(efield_td, axis=-1)
 
+    if fs_work < fs_in and efield_fft.shape[-1] > n_work_bins:
+        efield_fft = efield_fft[..., :n_work_bins] * (fs_work / fs_in)
+
     theta_du, phi_du = mods["percieved_theta_phi"](
         np.asarray(antenna_pos, dtype=float), np.asarray(xmax_pos, dtype=float)
     )
@@ -155,13 +170,13 @@ def apply_antenna_response(
         theta_du,
         phi_du,
         rf_chain["tf"],
-        input_sampling_freq=fs_in,
+        input_sampling_freq=fs_work,
         duration=duration,
     )
     vout, _ = mods["efield_2_voltage"](
         efield_fft,
         rmat,
-        current_rate=fs_in,
+        current_rate=fs_work,
         target_rate=fs_out,
         compute_td=True,
     )

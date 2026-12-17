@@ -148,16 +148,10 @@ def AntennaInterpolator(
     )
     xmax_pos = np.array([0.0, 0.0, float(Altitude)], dtype=float) + float(XmaxDistance_km) * 1000.0 * k_vec
     vout = apply_antenna_response(rf_chain, traces_ef[:, 1:, :], AntennaPositions, xmax_pos, mode=mode_l)
-    n_keep = max(
-        1,
-        min(
-            vout.shape[-1],
-            int(round(traces_ef.shape[-1] * rf_chain["out_sampling_freq"] / rf_chain["input_sampling_freq"])),
-        ),
-    )
+    n_keep = vout.shape[-1]
     dt_out_ns = 1e9 / rf_chain["out_sampling_freq"]
     t_out = traces_ef[:, 0, 0:1] + np.arange(n_keep, dtype=float)[None, :] * dt_out_ns
-    return np.concatenate([t_out[:, None, :], vout[:, :, :n_keep]], axis=1)
+    return np.concatenate([t_out[:, None, :], vout], axis=1)
 
 
 def ButterFilter(Trace, Lowcut = 30e6, Highcut = 200e6, fs = 2e9):

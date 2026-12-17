@@ -31,6 +31,10 @@ _MP_ANT_POS = None
 _MP_ARSENE_MOD = None
 _MP_ARSENE_EM = None
 
+# Global state shared read-only via Linux fork copy-on-write for FarSim workers
+_MP_FARSIM_LIB = None
+_MP_FARSIM_MOD = None
+
 
 def _arsene_worker_init(model_path, model_subdir, trace_mode, pulse_emulator_python):
     """Initialize one ArseneEmulator instance per worker process."""
@@ -82,6 +86,47 @@ def _arsene_worker(task):
     ant_ids = list(range(len(_MP_ANT_POS)))
     trig_try, amp_try, time_try = _MP_ARSENE_MOD.TriggeredAntennas(
         traces, ant_ids, threshold, Filter=False, Lowcut=30e6, Highcut=80e6, fs=500e6
+    )
+    kept_traces = traces if (return_traces and len(trig_try) >= min_trigger) else None
+    return core_idx, trig_try, amp_try, time_try, kept_traces
+
+
+def _farsim_worker(task):
+    """Worker function for parallel FarSim (v1 and v1.2) core evaluation."""
+    (
+        core_idx,
+        core_try,
+        primary,
+        energy_EeV,
+        _e_em_GeV,
+        zenith,
+        azimuth,
+        site_altitude,
+        xmax_dist_km,
+        threshold,
+        min_trigger,
+        return_traces,
+    ) = task
+    ant_pos_shifted = np.copy(_MP_ANT_POS)
+    ant_pos_shifted[:, 0] -= core_try[0]
+    ant_pos_shifted[:, 1] -= core_try[1]
+    ant_pos_shifted[:, 2] += site_altitude
+
+    traces = _MP_FARSIM_MOD.AntennaInterpolator(
+        _MP_FARSIM_LIB,
+        primary,
+        energy_EeV,
+        zenith,
+        azimuth,
+        site_altitude,
+        False,
+        ant_pos_shifted,
+        XmaxDistance_km=xmax_dist_km,
+    )
+    ant_ids = list(range(len(_MP_ANT_POS)))
+    fs_hz = 500e6 if _MP_FARSIM_LIB.get("trace_mode") in ("voltage", "adc") else 2e9
+    trig_try, amp_try, time_try = _MP_FARSIM_MOD.TriggeredAntennas(
+        traces, ant_ids, threshold, Filter=False, Lowcut=30e6, Highcut=80e6, fs=fs_hz
     )
     kept_traces = traces if (return_traces and len(trig_try) >= min_trigger) else None
     return core_idx, trig_try, amp_try, time_try, kept_traces
@@ -623,6 +668,9 @@ def main():
     arsene_mod = None
     arsene_pool = None
     arsene_init_args = None
+    farsim_library = None
+    farsim_mod = None
+    farsim_pool = None
     if Interpolator == "RadioMorphing" and trace_mode in ("voltage", "adc"):
         from AntennaResponse import init_antenna_response
         t_init_start = time.perf_counter()
@@ -642,8 +690,12 @@ def main():
             rm_abs = utils.resolve_ini_path(config_file, RadioMorphingPath)
             lib_path = os.path.join(rm_abs, "Simulations", "SelectedPlane")
         t_init_start = time.perf_counter()
-        rm2_library = rmi2.InitInterpolator(LibraryPath=lib_path, trace_mode=trace_mode)
-        print(f"RadioMorphing2 initialized ({rm2_library['n_planes']} planes, mode='{trace_mode}') in {time.perf_counter() - t_init_start:.2f} s.")
+        rm2_fs = sampling_rate if trace_mode not in ("voltage", "adc") else None
+        rm2_library = rmi2.InitInterpolator(
+            LibraryPath=lib_path, trace_mode=trace_mode, sampling_rate_hz=rm2_fs
+        )
+        fs_desc = f"{rm2_library['sampling_rate_hz'] / 1e6:.1f} MHz" if rm2_library.get("sampling_rate_hz") else "native"
+        print(f"RadioMorphing2 initialized ({rm2_library['n_planes']} planes, mode='{trace_mode}', fs={fs_desc}) in {time.perf_counter() - t_init_start:.2f} s.")
     elif Interpolator == "ArseneEmulator":
         import ArseneInterpolator.AntennaInterpolator2 as arsene_mod
 
@@ -671,6 +723,11 @@ def main():
             print(f"ArseneEmulator initialized (model='{arsene_emulator['model_dir']}', mode='{trace_mode}', python='{interp_py}') in {time.perf_counter() - t_init_start:.2f} s.")
     elif Interpolator == "FarSim":
         import FarSimInterpolator.AntennaInterpolator2 as farsim_mod
+
+        if n_workers > 1:
+            os.environ["OMP_NUM_THREADS"] = "1"
+            os.environ["OPENBLAS_NUM_THREADS"] = "1"
+            os.environ["MKL_NUM_THREADS"] = "1"
 
         farsim_data_path = sec.get("PathToFarSimData", fallback=None)
         if farsim_data_path:
@@ -783,6 +840,14 @@ def main():
             initargs=arsene_init_args,
         )
         print(f"Started {n_workers} ArseneEmulator worker processes (mode='{trace_mode}') in {time.perf_counter() - t_pool_start:.2f} s.")
+    elif Interpolator == "FarSim" and n_workers > 1:
+        global _MP_FARSIM_LIB, _MP_FARSIM_MOD
+        _MP_FARSIM_LIB = farsim_library
+        _MP_FARSIM_MOD = farsim_mod
+        _MP_ANT_POS = ant_pos
+        mp_ctx = mp.get_context("fork")
+        farsim_pool = mp_ctx.Pool(processes=n_workers)
+        print(f"Started {n_workers} forked FarSim v{farsim_version} worker processes (mode='{trace_mode}').")
 
     # 2. INIT DATABASE
     # You chose to overwrite it: the old database is deleted only now, just before the new one is written
@@ -955,7 +1020,7 @@ def main():
                                     ant_pos_shifted,
                                     XmaxDistance_km=xmax_dist_km,
                                 )
-            elif Interpolator == "ArseneEmulator" and arsene_pool is not None:
+            elif (Interpolator == "ArseneEmulator" and arsene_pool is not None) or (Interpolator == "FarSim" and farsim_pool is not None):
                 site_altitude = 1231
                 energy_EeV = energy_GeV / 1e9
                 tasks = [
@@ -976,7 +1041,9 @@ def main():
                     for c_idx, core_try in enumerate(core_tries)
                 ]
                 chunksize = max(1, cores_per_event // (n_workers * 2))
-                for c_idx, trig_try, amp_try, time_try, kept_traces in arsene_pool.map(_arsene_worker, tasks, chunksize=chunksize):
+                active_pool = arsene_pool if Interpolator == "ArseneEmulator" else farsim_pool
+                active_worker = _arsene_worker if Interpolator == "ArseneEmulator" else _farsim_worker
+                for c_idx, trig_try, amp_try, time_try, kept_traces in active_pool.map(active_worker, tasks, chunksize=chunksize):
                     core_try = core_tries[c_idx]
                     xmax_try = core_try + (xmax_dist_km * 1000.0 * k_vector)
                     hit = len(trig_try) >= min_trigger
@@ -1227,6 +1294,9 @@ def main():
     if arsene_pool is not None:
         arsene_pool.close()
         arsene_pool.join()
+    if farsim_pool is not None:
+        farsim_pool.close()
+        farsim_pool.join()
 
     conn_in.close()
     print(f"\n{success_count} of {event_count} events triggered ({cores_per_event} cores tested per shower).")

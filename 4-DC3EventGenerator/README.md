@@ -49,14 +49,14 @@ If omitted (or `None`), each interpolator writes its native trace window and sam
 | Interpolator | Mode | Native Length | Sampling Rate (`dt`) | Native `t_pre` | Native `t_post` |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `RadioMorphing` (RM1) | `efield` | `1999` | `2 GHz` (`0.5 ns`) | `~247 ns` | `~752 ns` |
-| `RadioMorphing` (RM1) | `voltage` / `adc` | `500` | `500 MHz` (`2.0 ns`) | `~304 ns` | `~694 ns` |
+| `RadioMorphing` (RM1) | `voltage` / `adc` | `1024` | `500 MHz` (`2.0 ns`) | `~292–304 ns` | `~1742–1754 ns` |
 | `RadioMorphing2` (RM2) | `efield` | `1999` | `2 GHz` (`0.5 ns`) | `~247.5 ns` | `~751.5 ns` |
-| `RadioMorphing2` (RM2) | `voltage` / `adc` | `500` | `500 MHz` (`2.0 ns`) | `~312 ns` | `~686 ns` |
+| `RadioMorphing2` (RM2) | `voltage` / `adc` | `1024` | `500 MHz` (`2.0 ns`) | `~292–312 ns` | `~1734–1754 ns` |
 | `ArseneEmulator` | `efield` | `1024` | `500 MHz` (`2.0 ns`) | `~550 ns` | `~1496 ns` |
 | `ArseneEmulator` | `voltage` / `adc` | `1024` | `500 MHz` (`2.0 ns`) | `~614 ns` | `~1432 ns` |
-| `FarSim` | `efield` | `4096` (template `1999`) | `2 GHz` (`0.5 ns`) | `250.0 ns` (template `249.5 ns`) | `1797.5 ns` (template `749.5 ns`) |
-| `FarSim` | `voltage` / `adc` (DC3 RF chain) | `1024` | `500 MHz` (`2.0 ns`) | `~306 ns` | `~1740 ns` |
-| `FarSim` | `voltage` / `adc` (FarSim RF chain) | `1365` (for `4096` in) | `~666.7 MHz` (`1.5 ns`) | `~306 ns` | `~1740 ns` |
+| `FarSim` (`v1.0.1` / `v1.2`) | `efield` | `4096` (template `1999`) | `2 GHz` (`0.5 ns`) | `250.0 ns` (template `249.5 ns`) | `1797.5 ns` (template `749.5 ns`) |
+| `FarSim` (`v1.0.1` / `v1.2`) | `voltage` / `adc` (DC3 RF chain) | `1024` | `500 MHz` (`2.0 ns`) | `~306 ns` | `~1740 ns` |
+| `FarSim` (`v1.0.1` / `v1.2`) | `voltage` / `adc` (FarSim RF chain) | `1365` (for `4096` in) | `~666.7 MHz` (`1.5 ns`) | `~306 ns` | `~1740 ns` |
 
 - `o` overwrites it. The old file is deleted just before the new one is written.
 - `a` appends to it the events that are not in it yet. An event is known by its `EventName`, `<ShowerName>_r<reuse index>`, and the events already there are kept as they are, so appending also resumes an interrupted run. It is only offered when the database was written with the same settings (`showers_db`, `antennas_csv`, `center_n`, `center_w`, `center_u`, `hex_size`, `hex_inner`, `cone_angle`, `min_trigger`, `cores_per_event`, `reuse`, `dist_min` and `dist_max`, recorded in its `RunSettings` table) and holds only events of showers of the same input database, so that all its events are simulated and weighted the same way.

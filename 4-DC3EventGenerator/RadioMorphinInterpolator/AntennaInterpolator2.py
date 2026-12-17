@@ -30,6 +30,7 @@ def InitInterpolator(
     LibraryPath: Optional[str] = None,
     trace_mode: str = "efield",
     rf_params_file: Optional[str] = None,
+    sampling_rate_hz: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
     Load the RadioMorphing2 reference library into memory once.
@@ -65,7 +66,14 @@ def InitInterpolator(
     LibraryPath = os.path.expanduser(LibraryPath)
 
     rm_mode = "efield" if trace_mode_l in ("voltage", "adc") else trace_mode_l
-    rm_lib = init_radiomorphing(LibraryPath, trace_mode=rm_mode)
+    if trace_mode_l in ("voltage", "adc"):
+        # In voltage/adc mode, ArseneRF outputs 500 MHz (0-250 MHz band), so RM2
+        # defaults to interpolating directly at 500 MHz unless overridden.
+        rm_fs_hz = float(sampling_rate_hz) if sampling_rate_hz is not None else 5e8
+    else:
+        rm_fs_hz = float(sampling_rate_hz) if sampling_rate_hz is not None else None
+
+    rm_lib = init_radiomorphing(LibraryPath, trace_mode=rm_mode, sampling_rate_hz=rm_fs_hz)
     rm_lib["_dc3_trace_mode"] = trace_mode_l
     if trace_mode_l in ("voltage", "adc"):
         import sys
@@ -76,7 +84,7 @@ def InitInterpolator(
 
         rm_lib["_rf_chain"] = init_antenna_response(
             rf_params_file=rf_params_file,
-            input_sampling_freq_hz=2e9,
+            input_sampling_freq_hz=rm_fs_hz,
             out_sampling_freq_hz=5e8,
             duration_s=2.048e-6,
         )
@@ -166,10 +174,10 @@ def AntennaInterpolator(
     vout = apply_antenna_response(
         rf_chain, traces_ef[:, 1:, :], AntennaPositions, xmax_pos, mode=dc3_mode
     )
-    n_keep = max(1, min(vout.shape[-1], int(round(traces_ef.shape[-1] * rf_chain["out_sampling_freq"] / rf_chain["input_sampling_freq"]))))
+    n_keep = vout.shape[-1]
     dt_out_ns = 1e9 / rf_chain["out_sampling_freq"]
     t_out = traces_ef[:, 0, 0:1] + np.arange(n_keep, dtype=float)[None, :] * dt_out_ns
-    traces_out = np.concatenate([t_out[:, None, :], vout[:, :, :n_keep]], axis=1)
+    traces_out = np.concatenate([t_out[:, None, :], vout], axis=1)
     if return_stats:
         return traces_out, rm_stats
     return traces_out
