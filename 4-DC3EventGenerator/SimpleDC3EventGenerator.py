@@ -22,6 +22,11 @@ import utils
 
 import RadioMorphinInterpolator.AntennaInterpolator as rmi
 import RadioMorphinInterpolator.AntennaInterpolator2 as rmi2
+from TriggerEvaluator import (
+    evaluate_traces_trigger,
+    normalize_trigger_channel,
+    normalize_trigger_mode,
+)
 
 # Global state shared read-only via Linux fork copy-on-write for RadioMorphing2 workers
 _MP_RM2_LIB = None
@@ -65,6 +70,8 @@ def _arsene_worker(task):
         threshold,
         min_trigger,
         return_traces,
+        trigger_mode,
+        trigger_channel,
     ) = task
     ant_pos_shifted = np.copy(_MP_ANT_POS)
     ant_pos_shifted[:, 0] -= core_try[0]
@@ -85,7 +92,15 @@ def _arsene_worker(task):
     )
     ant_ids = list(range(len(_MP_ANT_POS)))
     trig_try, amp_try, time_try = _MP_ARSENE_MOD.TriggeredAntennas(
-        traces, ant_ids, threshold, Filter=False, Lowcut=30e6, Highcut=80e6, fs=500e6
+        traces,
+        ant_ids,
+        threshold,
+        Filter=False,
+        Lowcut=30e6,
+        Highcut=80e6,
+        fs=500e6,
+        trigger_mode=trigger_mode,
+        trigger_channel=trigger_channel,
     )
     kept_traces = traces if (return_traces and len(trig_try) >= min_trigger) else None
     return core_idx, trig_try, amp_try, time_try, kept_traces
@@ -106,6 +121,8 @@ def _farsim_worker(task):
         threshold,
         min_trigger,
         return_traces,
+        trigger_mode,
+        trigger_channel,
     ) = task
     ant_pos_shifted = np.copy(_MP_ANT_POS)
     ant_pos_shifted[:, 0] -= core_try[0]
@@ -122,11 +139,20 @@ def _farsim_worker(task):
         False,
         ant_pos_shifted,
         XmaxDistance_km=xmax_dist_km,
+        min_antennas=min_trigger,
     )
     ant_ids = list(range(len(_MP_ANT_POS)))
     fs_hz = 500e6 if _MP_FARSIM_LIB.get("trace_mode") in ("voltage", "adc") else 2e9
     trig_try, amp_try, time_try = _MP_FARSIM_MOD.TriggeredAntennas(
-        traces, ant_ids, threshold, Filter=False, Lowcut=30e6, Highcut=80e6, fs=fs_hz
+        traces,
+        ant_ids,
+        threshold,
+        Filter=False,
+        Lowcut=30e6,
+        Highcut=80e6,
+        fs=fs_hz,
+        trigger_mode=trigger_mode,
+        trigger_channel=trigger_channel,
     )
     kept_traces = traces if (return_traces and len(trig_try) >= min_trigger) else None
     return core_idx, trig_try, amp_try, time_try, kept_traces
@@ -145,6 +171,8 @@ def _rm2_worker(task):
         xmax_dist_km,
         threshold,
         collect_stats,
+        trigger_mode,
+        trigger_channel,
     ) = task
     ant_pos_shifted = np.copy(_MP_ANT_POS)
     ant_pos_shifted[:, 0] -= core_try[0]
@@ -171,7 +199,15 @@ def _rm2_worker(task):
     ant_ids = list(range(len(_MP_ANT_POS)))
     fs_hz = 500e6 if _MP_RM2_LIB.get("_dc3_trace_mode") in ("voltage", "adc") else 2e9
     trig_try, amp_try, time_try = rmi2.TriggeredAntennas(
-        traces, ant_ids, threshold, Filter=False, Lowcut=30e6, Highcut=80e6, fs=fs_hz
+        traces,
+        ant_ids,
+        threshold,
+        Filter=False,
+        Lowcut=30e6,
+        Highcut=80e6,
+        fs=fs_hz,
+        trigger_mode=trigger_mode,
+        trigger_channel=trigger_channel,
     )
     return core_idx, trig_try, amp_try, time_try, rm_stats
 
@@ -334,7 +370,11 @@ EVENT_TABLES_SQL = """
     """
 # Settings added after the first databases were written, with the value those were written with: hex_inner is
 # only recorded when it is not 0, so a database without it was written with the whole hexagon.
-SETTING_DEFAULTS = {"hex_inner": "0.0"}
+SETTING_DEFAULTS = {
+    "hex_inner": "0.0",
+    "trigger_mode": "threshold",
+    "trigger_channel": "modulus",
+}
 
 def init_database(db_path, run_settings=None):
     """
@@ -577,6 +617,18 @@ def main():
     unit_label = {"efield": "uV/m", "filtered": "uV/m", "voltage": "uV", "adc": "ADC"}[trace_mode]
     RadioMorphingPath = sec.get("PathToRadioMorphingInstallation")
     threshold = sec.getfloat("threshold", fallback=12.0)
+    try:
+        trigger_mode = normalize_trigger_mode(sec.get("trigger_mode", fallback="threshold"))
+        trigger_channel = normalize_trigger_channel(sec.get("trigger_channel", fallback="modulus"))
+    except ValueError as exc:
+        print(f"ERROR: {exc}")
+        sys.exit(1)
+    if trigger_mode == "FLT0":
+        print(
+            "ERROR: trigger_mode='FLT0' is reserved for the future GRAND hardware FLT0 "
+            "trigger model and is not yet implemented. Use trigger_mode = threshold."
+        )
+        sys.exit(1)
     n_workers = sec.getint("n_workers", fallback=1)
     if n_workers < 1:
         print(f"ERROR: n_workers must be >= 1, got {n_workers}.")
@@ -655,8 +707,8 @@ def main():
     print(f"Show Plots:      {show_plots}")
     if Interpolator in ("RadioMorphing", "RadioMorphing2", "ArseneEmulator", "FarSim"):
         save_traces_desc = f">{save_traces_threshold} {unit_label} (any pol)" if save_traces == "threshold" else str(save_traces)
-        save_ant_desc = f">{save_antenna_threshold} {unit_label} (total)" if save_antenna_threshold is not None else "triggered"
-        print(f"Interpolator:    {Interpolator} (Mode: {trace_mode}, Threshold: {threshold} {unit_label}, Save Antennas: {save_ant_desc}, Save Traces: {save_traces_desc}, Workers: {n_workers})")
+        save_ant_desc = f">{save_antenna_threshold} {unit_label} ({trigger_channel})" if save_antenna_threshold is not None else "triggered"
+        print(f"Interpolator:    {Interpolator} (Mode: {trace_mode}, Trigger: {trigger_mode}/{trigger_channel} > {threshold} {unit_label}, Save Antennas: {save_ant_desc}, Save Traces: {save_traces_desc}, Workers: {n_workers})")
     else:
         print(f"Interpolator:    select_cone")
     print("#########################################################")
@@ -736,6 +788,11 @@ def main():
         farsim_cache_mode = sec.get("FarSimCacheMode", fallback="raw_unfiltered")
         farsim_version = sec.get("FarSimVersion", fallback="1.2")
         farsim_ref_mode = sec.get("FarSimReferenceMode", fallback="Mixed")
+        farsim_cone_raw = sec.get("FarSimConeAngle", fallback=None)
+        if farsim_cone_raw is not None and str(farsim_cone_raw).strip().lower() not in ("", "none"):
+            farsim_cone_angle = float(farsim_cone_raw)
+        else:
+            farsim_cone_angle = None
         t_init_start = time.perf_counter()
         farsim_library = farsim_mod.InitInterpolator(
             LibraryPath=farsim_data_path,
@@ -744,8 +801,10 @@ def main():
             cache_mode=farsim_cache_mode,
             farsim_version=farsim_version,
             reference_mode=farsim_ref_mode,
+            cone_angle_deg=farsim_cone_angle,
         )
-        print(f"FarSim v{farsim_version} initialized (template='{farsim_template}', cache='{farsim_cache_mode}', ref='{farsim_ref_mode}', mode='{trace_mode}') in {time.perf_counter() - t_init_start:.2f} s.")
+        cone_desc = f"{farsim_library['cone_angle_deg']:.1f} deg" if farsim_library.get("cone_angle_deg") else "off"
+        print(f"FarSim v{farsim_version} initialized (template='{farsim_template}', cache='{farsim_cache_mode}', ref='{farsim_ref_mode}', mode='{trace_mode}', cone={cone_desc}) in {time.perf_counter() - t_init_start:.2f} s.")
 
     if not os.path.isfile(showers_db):
         print(
@@ -776,6 +835,8 @@ def main():
         "Interpolator": Interpolator,
         "TraceMode": trace_mode,
         "threshold": repr(threshold),
+        "trigger_mode": trigger_mode,
+        "trigger_channel": trigger_channel,
     }
     if Interpolator == "RadioMorphing2":
         run_settings["RadioMorphing2TraceMode"] = trace_mode
@@ -971,6 +1032,8 @@ def main():
                         xmax_dist_km,
                         threshold,
                         save_RM_stats,
+                        trigger_mode,
+                        trigger_channel,
                     )
                     for c_idx, core_try in enumerate(core_tries)
                 ]
@@ -1037,6 +1100,8 @@ def main():
                         threshold,
                         min_trigger,
                         bool(save_traces or save_antenna_threshold is not None),
+                        trigger_mode,
+                        trigger_channel,
                     )
                     for c_idx, core_try in enumerate(core_tries)
                 ]
@@ -1089,16 +1154,16 @@ def main():
                             )
                             AntennaIds = list(range(len(ant_pos)))
                             fs_hz = 500e6 if trace_mode in ("voltage", "adc") else 2e9
-                            trig_try, amp_try, time_try = rmi.TriggeredAntennas(Traces, AntennaIds, threshold, Filter = False, Lowcut = 30e6, Highcut = 80e6, fs = fs_hz)
+                            trig_try, amp_try, time_try = rmi.TriggeredAntennas(Traces, AntennaIds, threshold, Filter = False, Lowcut = 30e6, Highcut = 80e6, fs = fs_hz, trigger_mode=trigger_mode, trigger_channel=trigger_channel)
                         elif Interpolator == "ArseneEmulator":
                             Traces = arsene_mod.AntennaInterpolator(arsene_emulator, primary, energy_EeV, zenith, azimuth, site_altitude, False, ant_pos_shifted, XmaxDistance_km=xmax_dist_km, E_em_GeV=E_em_GeV)
                             AntennaIds = list(range(len(ant_pos)))
-                            trig_try, amp_try, time_try = arsene_mod.TriggeredAntennas(Traces, AntennaIds, threshold, Filter=False, Lowcut=30e6, Highcut=80e6, fs=500e6)
+                            trig_try, amp_try, time_try = arsene_mod.TriggeredAntennas(Traces, AntennaIds, threshold, Filter=False, Lowcut=30e6, Highcut=80e6, fs=500e6, trigger_mode=trigger_mode, trigger_channel=trigger_channel)
                         elif Interpolator == "FarSim":
-                            Traces = farsim_mod.AntennaInterpolator(farsim_library, primary, energy_EeV, zenith, azimuth, site_altitude, False, ant_pos_shifted, XmaxDistance_km=xmax_dist_km)
+                            Traces = farsim_mod.AntennaInterpolator(farsim_library, primary, energy_EeV, zenith, azimuth, site_altitude, False, ant_pos_shifted, XmaxDistance_km=xmax_dist_km, min_antennas=min_trigger)
                             AntennaIds = list(range(len(ant_pos)))
                             fs_hz = 500e6 if trace_mode in ("voltage", "adc") else 2e9
-                            trig_try, amp_try, time_try = farsim_mod.TriggeredAntennas(Traces, AntennaIds, threshold, Filter=False, Lowcut=30e6, Highcut=80e6, fs=fs_hz)
+                            trig_try, amp_try, time_try = farsim_mod.TriggeredAntennas(Traces, AntennaIds, threshold, Filter=False, Lowcut=30e6, Highcut=80e6, fs=fs_hz, trigger_mode=trigger_mode, trigger_channel=trigger_channel)
                         else:
                             res = rmi2.AntennaInterpolator(rm2_library, primary, energy_EeV, zenith, azimuth, site_altitude, False, ant_pos_shifted, XmaxDistance_km=xmax_dist_km, return_stats=save_RM_stats)
                             if save_RM_stats:
@@ -1107,7 +1172,7 @@ def main():
                                 Traces, rm_stats = res, None
                             AntennaIds = list(range(len(ant_pos)))
                             fs_hz = 500e6 if trace_mode in ("voltage", "adc") else 2e9
-                            trig_try, amp_try, time_try = rmi2.TriggeredAntennas(Traces, AntennaIds, threshold, Filter = False, Lowcut = 30e6, Highcut = 80e6, fs = fs_hz)
+                            trig_try, amp_try, time_try = rmi2.TriggeredAntennas(Traces, AntennaIds, threshold, Filter = False, Lowcut = 30e6, Highcut = 80e6, fs = fs_hz, trigger_mode=trigger_mode, trigger_channel=trigger_channel)
                             if rm_stats_conn is not None and rm_stats is not None:
                                 record_rm_stats(
                                     rm_stats_conn,
@@ -1193,16 +1258,13 @@ def main():
                 # Only insert antennas if it actually triggered
                 if triggered:
                     if save_antenna_threshold is not None and first_traces is not None:
-                        save_idx, save_amps, save_times = [], [], []
-                        for idx in range(len(ant_pos)):
-                            t_arr, ex, ey, ez = first_traces[idx]
-                            module = np.sqrt(ex**2 + ey**2 + ez**2)
-                            peak = float(np.max(module))
-                            if peak > save_antenna_threshold:
-                                trig_sample = int(np.argmax(module > save_antenna_threshold))
-                                save_idx.append(idx)
-                                save_amps.append(peak)
-                                save_times.append(float(t_arr[trig_sample]))
+                        save_idx, save_amps, save_times = evaluate_traces_trigger(
+                            first_traces,
+                            list(range(len(ant_pos))),
+                            threshold=save_antenna_threshold,
+                            trigger_mode=trigger_mode,
+                            trigger_channel=trigger_channel,
+                        )
                     else:
                         save_idx, save_amps, save_times = trig_idx, amplitudes, trig_times
 

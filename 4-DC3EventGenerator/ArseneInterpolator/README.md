@@ -90,7 +90,7 @@ python3 4-DC3EventGenerator/SimpleDC3EventGenerator.py DebugLibraryArsene/DEBUG_
 - **E-field (`ArseneEmulator`)**: `1024` samples at `500 MHz` (`dt = 2.00 ns`, `2.048 µs` window), band-limited to `[30, 250] MHz`, with `t_pre ≈ 550.0 ns` and `t_post ≈ 1496.0 ns` around the pulse peak.
 - **Voltage / ADC (`DU_response_computation`)**:
   - When `ArseneEmulator` runs in `voltage`/`adc` mode, it evaluates `predict_voltage` directly at `500 MHz` (`1024` samples, `dt = 2.00 ns`, `t_pre ≈ 614.0 ns`, `t_post ≈ 1432.0 ns`).
-  - When `AntennaResponse.py` processes a **`2 GHz` (`0.50 ns`)** ZHAireS/RM E-field, it zero-pads the input to `4096` samples (`2.048 µs`), multiplies by the `[30, 250] MHz` antenna+electronics response in the frequency domain, and downsamples to `500 MHz` (`1024` samples, `dt = 2.00 ns`, returned directly by `RM1`/`RM2` in `voltage`/`adc` mode).
+  - When `AntennaResponse.py` processes a **`2 GHz` (`0.50 ns`)** (or any `fs_in >= 500 MHz`) ZHAireS/RM/FarSim E-field, it zero-pads the input to `n_in = round(fs_in * 2.048 µs)`, computes `rfft`, truncates to `fs_work = min(fs_in, fs_out)` (`513` bins up to `250 MHz` for `500 MHz` output, scaled by `fs_work / fs_in`), multiplies by the `[30, 250] MHz` antenna+electronics response at `fs_work`, and takes `irfft` to `1024` samples at `500 MHz` (`dt = 2.00 ns`, bit-for-bit identical to full-rate multiplication and `~2.35×` faster).
   - When `FarSimAntennaResponse.py` processes `ArseneEmulator`'s `500 MHz` E-field, it keeps `fs_ds = 500.0 MHz` (`1024` samples, `t_pre ≈ 606.0 ns`, `t_post ≈ 1440.0 ns`).
 
 ---

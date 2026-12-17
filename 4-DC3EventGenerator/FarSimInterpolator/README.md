@@ -36,6 +36,8 @@ FarSimTraceMode = efield
 FarSimTemplate = ring_blend_kernel_trace
 FarSimCacheMode = raw_unfiltered
 FarSimReferenceMode = Mixed
+FarSimConeAngle = 4.0
+n_workers = 8
 # Optional window/rate standardization:
 # t_pre = 250
 # t_post = 750
@@ -45,4 +47,6 @@ FarSimReferenceMode = Mixed
 - `FarSimVersion`: `"1.2"` (default, v1.2.0) or `"1"` (v1.0.1).
 - `FarSimCacheMode`: `"raw_unfiltered"` (default, uses `position&efield_raw_unfiltered.mat` with `peak_reference="full"`) or `"50_200MHz"` (uses FarSim's 50–200 MHz cache with `peak_reference="50_200"` in v1.2).
 - `FarSimReferenceMode` (v1.2 with `50_200MHz`): `"Mixed"` (default), `"Iron"`, `"Proton"`, or `"Auto"` (selects `Iron`/`Proton` per event).
+- `FarSimConeAngle`: Off-axis cone half-angle cut in degrees from $X_{\max}$ (defaults to `4.0` for `FarSimVersion = 1.2`, disabled for `v1`; set to `0` to disable). Antennas outside the cone are zero-filled without invoking FarSim or `AntennaResponse`, and core drops with fewer than `min_trigger` in-cone antennas are skipped immediately.
+- `n_workers`: Number of forked worker processes (`>= 1`) supported for both `FarSimVersion = 1` and `1.2` in `SimpleDC3EventGenerator.py` (shares the loaded predictor via Linux `fork` copy-on-write with single-threaded BLAS).
 - **Zenith coverage**: `45°–89°` (events outside this range return zero traces).

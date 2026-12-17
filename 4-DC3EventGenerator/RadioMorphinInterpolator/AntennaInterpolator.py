@@ -179,54 +179,32 @@ def ButterFilter(Trace, Lowcut = 30e6, Highcut = 200e6, fs = 2e9):
     return lfilter(b, a, Trace)
 
 
-def TriggeredAntennas(IndividualTraces, AntennaID, Threshold = 12, Filter = False, Lowcut = 30e6, Highcut = 80e6, fs = 2e9):
-    """
-    Performs a butterworth filter using scipy.signal.butter module. It is a causal filter.
+def TriggeredAntennas(
+    IndividualTraces,
+    AntennaID,
+    Threshold=12,
+    Filter=False,
+    Lowcut=30e6,
+    Highcut=80e6,
+    fs=2e9,
+    trigger_mode="threshold",
+    trigger_channel="modulus",
+):
+    """Identify triggered antennas using the shared DC3 TriggerEvaluator."""
+    _ev_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if _ev_dir not in sys.path:
+        sys.path.insert(0, _ev_dir)
+    from TriggerEvaluator import evaluate_traces_trigger
 
-    Parameters:
-    -----------
-    IndividualTraces : array (N, 4, )
-        RadioMorphing output from AntennaInterpolator, containing all traces.
-    AntennaID : array (N)
-        List of N antenna ID numbers.
-    Threshold : float
-        Threshold for the trigger in µV/m, 12 by default.
-    Filter : boolean
-        Boolean to choose whether to apply a butterworth filter to the traces before the trigger, False by default.
-    Lowcut : float
-        Low cut frecuency of the bandpass filter in Hz, 30Mhz by default.
-    Highcut : float
-        High cut frecuency of the bandpass filter in Hz, 80Mhz by default.
-    fs : float
-        Sampling frecuency of the signal in Hz, 2GHz by default.
-    Returns:
-    --------
-    TriggeredAntennas : list of int
-        IDs of antennas whose peak electric-field magnitude exceeds Threshold.
-    Amplitudes : list of float
-        Peak electric-field magnitude in µV/m for each triggered antenna.
-    TriggerTimes : list of float
-        Time in ns when the electric-field magnitude first exceeds Threshold.
-    """
-    
-    TriggeredAntennas = []
-    Amplitudes = []
-    TriggerTimes = []
-    for i in range(len(IndividualTraces)):
-        [t, Ex, Ey, Ez] = IndividualTraces[i]
-        
-        if Filter == True:
-            Ex = ButterFilter(Ex, Lowcut, Highcut, fs)
-            Ey = ButterFilter(Ey, Lowcut, Highcut, fs)
-            Ez = ButterFilter(Ez, Lowcut, Highcut, fs)
-            
-        module = np.sqrt(Ex**2 + Ey**2 + Ez**2)
-        peak = float(np.max(module))
-        if peak > Threshold:
-            trig_idx = int(np.argmax(module > Threshold))
-            TriggeredAntennas.append(int(AntennaID[i]))
-            Amplitudes.append(peak)
-            TriggerTimes.append(float(t[trig_idx]))
-    
-    return TriggeredAntennas, Amplitudes, TriggerTimes
+    return evaluate_traces_trigger(
+        IndividualTraces,
+        AntennaID,
+        threshold=Threshold,
+        trigger_mode=trigger_mode,
+        trigger_channel=trigger_channel,
+        filter_traces=bool(Filter),
+        lowcut=Lowcut,
+        highcut=Highcut,
+        fs=fs,
+    )
 

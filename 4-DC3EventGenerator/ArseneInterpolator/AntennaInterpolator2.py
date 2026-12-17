@@ -507,30 +507,26 @@ def TriggeredAntennas(
     Lowcut: float = 30e6,
     Highcut: float = 80e6,
     fs: float = 500e6,
+    trigger_mode: str = "threshold",
+    trigger_channel: str = "modulus",
 ) -> Tuple[List[int], List[float], List[float]]:
-    """
-    Identify antennas whose peak electric-field magnitude exceeds ``Threshold``.
+    """Identify triggered antennas using the shared DC3 TriggerEvaluator."""
+    _ev_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if _ev_dir not in sys.path:
+        sys.path.insert(0, _ev_dir)
+    from TriggerEvaluator import evaluate_traces_trigger
 
-    Matches ``RadioMorphinInterpolator/AntennaInterpolator2.py:TriggeredAntennas``.
-    """
-    triggered: List[int] = []
-    amplitudes: List[float] = []
-    trigger_times: List[float] = []
-    for i in range(len(IndividualTraces)):
-        t, ex, ey, ez = IndividualTraces[i]
-        if Filter:
-            ex = ButterFilter(ex, Lowcut, Highcut, fs)
-            ey = ButterFilter(ey, Lowcut, Highcut, fs)
-            ez = ButterFilter(ez, Lowcut, Highcut, fs)
-
-        module = np.sqrt(ex**2 + ey**2 + ez**2)
-        peak = float(np.max(module))
-        if peak > Threshold:
-            trig_sample = int(np.argmax(module > Threshold))
-            triggered.append(int(AntennaID[i]))
-            amplitudes.append(peak)
-            trigger_times.append(float(t[trig_sample]))
-    return triggered, amplitudes, trigger_times
+    return evaluate_traces_trigger(
+        IndividualTraces,
+        AntennaID,
+        threshold=Threshold,
+        trigger_mode=trigger_mode,
+        trigger_channel=trigger_channel,
+        filter_traces=bool(Filter),
+        lowcut=Lowcut,
+        highcut=Highcut,
+        fs=fs,
+    )
 
 
 def _worker_main(model_root_str: str, model_subdir: str, trace_mode: str) -> None:
