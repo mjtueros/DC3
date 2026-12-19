@@ -9,6 +9,8 @@ import glob
 import configparser
 import time
 
+from TraceCodec import fetch_event_traces
+
 
 def cone_ground_intersection(xmax, core, cone_angle_deg, num_pts=361):
     """
@@ -433,17 +435,14 @@ def view_events_interactively(db_path, sim_dir=None, antennas_csv=None):
             cmap_name = 'viridis'
             if has_traces_table:
                 t_map = {}
-                for t_row in cursor.execute(
-                    "SELECT AntennaID, Time, Ex, Ey, Ez FROM AntennaTraces WHERE EventID=?",
-                    (ev_id,),
-                ).fetchall():
-                    t_arr = np.frombuffer(t_row[1], dtype=np.float32)
-                    ex_arr = np.frombuffer(t_row[2], dtype=np.float32)
-                    ey_arr = np.frombuffer(t_row[3], dtype=np.float32)
-                    ez_arr = np.frombuffer(t_row[4], dtype=np.float32)
+                for rec in fetch_event_traces(cursor, ev_id):
+                    t_arr = rec["Time"]
+                    ex_arr = rec["Ex"]
+                    ey_arr = rec["Ey"]
+                    ez_arr = rec["Ez"]
                     if len(t_arr) > 0:
                         idx_pk = int(np.argmax(ex_arr**2 + ey_arr**2 + ez_arr**2))
-                        t_map[str(t_row[0])] = float(t_arr[idx_pk])
+                        t_map[rec["AntennaID"]] = float(t_arr[idx_pk])
                 if all(str(aid) in t_map for aid in trig_ids):
                     color_vals = np.array([t_map[str(aid)] for aid in trig_ids], dtype=float)
                     cbar_label = 'Peak Arrival Time (ns)'
@@ -572,19 +571,13 @@ def view_events_interactively(db_path, sim_dir=None, antennas_csv=None):
                     rel_pos = (clicked_pos[0] - final_core_n, clicked_pos[1] - final_core_w, clicked_pos[2] - final_core_u)
 
                     if has_traces_table:
-                        cursor.execute("""
-                            SELECT Time, Ex, Ey, Ez, Rel_N, Rel_W, Rel_U
-                            FROM AntennaTraces
-                            WHERE EventID = ? AND AntennaID = ?
-                        """, (ev_id, key_id))
-                        t_row = cursor.fetchone()
-                        if t_row:
-                            t_int = np.frombuffer(t_row[0], dtype=np.float32)
-                            ex_int = np.frombuffer(t_row[1], dtype=np.float32)
-                            ey_int = np.frombuffer(t_row[2], dtype=np.float32)
-                            ez_int = np.frombuffer(t_row[3], dtype=np.float32)
-                            interp_data = (t_int, ex_int, ey_int, ez_int)
-                            rel_pos = (t_row[4], t_row[5], t_row[6])
+                        recs = fetch_event_traces(
+                            cursor, ev_id, antenna_id=key_id, include_positions=True
+                        )
+                        if recs:
+                            rec = recs[0]
+                            interp_data = (rec["Time"], rec["Ex"], rec["Ey"], rec["Ez"])
+                            rel_pos = (rec["Rel_N"], rec["Rel_W"], rec["Rel_U"])
                         else:
                             print(f"  [Info] No interpolated traces found in database for Antenna {clicked_id}.")
 

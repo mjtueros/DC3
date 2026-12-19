@@ -27,6 +27,10 @@ from TriggerEvaluator import (
     normalize_trigger_channel,
     normalize_trigger_mode,
 )
+from TraceCodec import (
+    encode_trace_channel,
+    extract_t0_dt,
+)
 
 # Global state shared read-only via Linux fork copy-on-write for RadioMorphing2 workers
 _MP_RM2_LIB = None
@@ -358,7 +362,8 @@ EVENT_TABLES_SQL = """
             Rel_N REAL,
             Rel_W REAL,
             Rel_U REAL,
-            Time BLOB,
+            t0 REAL,
+            dt REAL,
             Ex BLOB,
             Ey BLOB,
             Ez BLOB,
@@ -1320,25 +1325,25 @@ def main():
                         trace_inserts = []
                         for idx in ant_indices:
                             rel_pos = ant_pos[idx] - core_pos
-                            # Store traces as float32 binary blobs (1999 float32 samples per channel)
-                            t_blob = sqlite3.Binary(np.ascontiguousarray(first_traces[idx, 0], dtype=np.float32).tobytes())
-                            ex_blob = sqlite3.Binary(np.ascontiguousarray(first_traces[idx, 1], dtype=np.float32).tobytes())
-                            ey_blob = sqlite3.Binary(np.ascontiguousarray(first_traces[idx, 2], dtype=np.float32).tobytes())
-                            ez_blob = sqlite3.Binary(np.ascontiguousarray(first_traces[idx, 3], dtype=np.float32).tobytes())
+                            t0_val, dt_val = extract_t0_dt(first_traces[idx, 0])
+                            ex_blob = encode_trace_channel(first_traces[idx, 1])
+                            ey_blob = encode_trace_channel(first_traces[idx, 2])
+                            ez_blob = encode_trace_channel(first_traces[idx, 3])
                             trace_inserts.append((
                                 event_id,
                                 ant_ids[idx],
                                 float(rel_pos[0]),
                                 float(rel_pos[1]),
                                 float(rel_pos[2]),
-                                t_blob,
+                                t0_val,
+                                dt_val,
                                 ex_blob,
                                 ey_blob,
                                 ez_blob,
                             ))
                         cursor.executemany("""
-                            INSERT INTO AntennaTraces (EventID, AntennaID, Rel_N, Rel_W, Rel_U, Time, Ex, Ey, Ez)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            INSERT INTO AntennaTraces (EventID, AntennaID, Rel_N, Rel_W, Rel_U, t0, dt, Ex, Ey, Ez)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """, trace_inserts)
                 
                 # Always save tested cores, each with trigger flag, min_trigger-th peak, and sorted triggered peaks
