@@ -435,14 +435,19 @@ def plot_shower_aligned_footprint(
     out_path: str,
     n_bins: int = 25,
     bfield_incl_deg: float = 60.79,
+    center_n: float = 0.0,
+    center_w: float = 0.0,
 ) -> None:
     """
-    Proposal 2: Rotate cores into the shower-aligned frame (along vs perpendicular
-    to shower propagation) and bin by Zenith (rows) x sin(alpha_geo) (columns).
+    Proposal 2: Rotate cores (relative to the array centroid) into the
+    shower-aligned frame (along vs perpendicular to shower propagation) and bin
+    by Zenith (rows) x sin(alpha_geo) (columns).
     """
+    dn = core_n - float(center_n)
+    dw = core_w - float(center_w)
     az_rad = np.deg2rad(azimuth_deg)
-    x_along = core_n * np.cos(az_rad) + core_w * np.sin(az_rad)
-    y_perp = -core_n * np.sin(az_rad) + core_w * np.cos(az_rad)
+    x_along = dn * np.cos(az_rad) + dw * np.sin(az_rad)
+    y_perp = -dn * np.sin(az_rad) + dw * np.cos(az_rad)
 
     zen_grand = np.deg2rad(180.0 - zenith_deg)
     az_grand = np.deg2rad((180.0 + azimuth_deg) % 360.0)
@@ -501,8 +506,9 @@ def plot_shower_aligned_footprint(
     if last_mesh is not None:
         fig.colorbar(last_mesh, cax=cbar_ax, label="Trigger Efficiency (%)")
     fig.suptitle(
-        "Shower-Aligned Core Trigger Efficiency: Zenith (rows) vs. sin(alpha_geo) (columns)",
-        fontsize=14,
+        f"Shower-Aligned Core Trigger Efficiency (Centroid N={center_n:.0f} m, W={center_w:.0f} m): "
+        "Zenith (rows) vs. sin(alpha_geo) (columns)",
+        fontsize=13,
     )
     fig.savefig(out_path, dpi=150)
     plt.close(fig)
@@ -1122,6 +1128,8 @@ def main() -> None:
         azimuth_deg,
         os.path.join(out_dir, "TE-core_trigger_efficiency_polar_sky.png"),
     )
+    ant_center_n = float(np.mean(ant_n)) if len(ant_n) > 0 else 0.0
+    ant_center_w = float(np.mean(ant_w)) if len(ant_w) > 0 else 0.0
     plot_shower_aligned_footprint(
         core_n,
         core_w,
@@ -1130,6 +1138,8 @@ def main() -> None:
         azimuth_deg,
         os.path.join(out_dir, "TE-core_trigger_efficiency_shower_aligned.png"),
         n_bins=args.bins,
+        center_n=ant_center_n,
+        center_w=ant_center_w,
     )
     plot_pairwise_marginalized_heatmaps(
         triggered,

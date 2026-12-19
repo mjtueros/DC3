@@ -19,6 +19,12 @@ from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
 
+from TraceCodec import (
+    encode_trace_channel,
+    extract_t0_dt,
+    fetch_event_traces,
+)
+
 _HERE = Path(__file__).resolve().parent
 _FARSIM_ROOT_V1 = _HERE / "FarSimInterpolator" / "FarSim" / "FARSim-array-assessment" / "FARSim"
 _FARSIM_ROOT_V12 = _HERE / "FarSimInterpolator" / "FarSim1.2" / "FARSim"
@@ -239,20 +245,19 @@ def convert_efield_sqlite(
         if None in (xn, xw, xu):
             continue
         xmax_pos = np.array([float(xn), float(xw), float(xu)], dtype=float)
-        rows = cur.execute(
-            "SELECT rowid, AntennaID, Rel_N, Rel_W, Rel_U, Time, Ex, Ey, Ez FROM AntennaTraces WHERE EventID=?",
-            (ev_id,),
-        ).fetchall()
+        rows = fetch_event_traces(
+            cur, ev_id, include_positions=True, include_rowid=True
+        )
         if not rows:
             continue
 
-        ant_pos = np.array([[float(r[2]), float(r[3]), float(r[4])] for r in rows], dtype=float)
-        t_list = [np.frombuffer(r[5], dtype=np.float32).astype(float) for r in rows]
+        ant_pos = np.array([[r["Rel_N"], r["Rel_W"], r["Rel_U"]] for r in rows], dtype=float)
+        t_list = [r["Time"].astype(float) for r in rows]
         ef_list = [
             np.vstack([
-                np.frombuffer(r[6], dtype=np.float32).astype(float),
-                np.frombuffer(r[7], dtype=np.float32).astype(float),
-                np.frombuffer(r[8], dtype=np.float32).astype(float),
+                r["Ex"].astype(float),
+                r["Ey"].astype(float),
+                r["Ez"].astype(float),
             ])
             for r in rows
         ]
@@ -263,13 +268,21 @@ def convert_efield_sqlite(
             rf_chain, ef_arr, ant_pos, xmax_pos, mode=mode, t_ns=t_arr
         )
         for i, r in enumerate(rows):
-            rowid = r[0]
-            aid = r[1]
+            rowid = r["rowid"]
+            aid = r["AntennaID"]
             ti = t_out[i].astype(np.float32)
             vx, vy, vz = v_out[i, 0].astype(np.float32), v_out[i, 1].astype(np.float32), v_out[i, 2].astype(np.float32)
+            t0_val, dt_val = extract_t0_dt(ti)
             cur.execute(
-                "UPDATE AntennaTraces SET Time=?, Ex=?, Ey=?, Ez=? WHERE rowid=?",
-                (ti.tobytes(), vx.tobytes(), vy.tobytes(), vz.tobytes(), rowid),
+                "UPDATE AntennaTraces SET t0=?, dt=?, Ex=?, Ey=?, Ez=? WHERE rowid=?",
+                (
+                    t0_val,
+                    dt_val,
+                    encode_trace_channel(vx),
+                    encode_trace_channel(vy),
+                    encode_trace_channel(vz),
+                    rowid,
+                ),
             )
             mag = np.sqrt(vx.astype(float)**2 + vy.astype(float)**2 + vz.astype(float)**2)
             pk_idx = int(np.argmax(mag))

@@ -17,7 +17,7 @@ python3 5-DC3EventEfieldInputGenerator/SimpleDC3ZHAireSEventEfieldInputGenerator
 
 ## Configuration
 
-All configurable parameters (input database of triggered events, base ZHAireS skeleton file, output directory, and optional SRY cross-validation directory) are specified and explained under the `[EventEfieldInputGenerator]` section of the `.ini` file.
+All configurable parameters (input database of triggered events, base ZHAireS skeleton file, output directory, optional SRY cross-validation directory, and optional `Tmin`/`Tmax` antenna time window bounds in ns, defaulting to `-250` and `750`) are specified and explained under the `[EventEfieldInputGenerator]` section of the `.ini` file.
 
 ## Generated `.inp` Format
 
@@ -29,9 +29,10 @@ The generated files are named `{EventName}.inp` and are structured as follows:
 # ShowerName        : Xi_Sib_Iron_0.0321_67.5_2.575_84
 # EventName         : Xi_Sib_Iron_0.0321_67.5_2.575_84_r0
 # EventWeight       : 2.500000e-02
+# NaturalRate_per_yr: 1.234567e+00
 # CorePosition_NWU  : 1450.23 -213.44 0.00
 # XmaxPosition_NWU  : -8450.11 3120.45 15400.20
-# XmaxDistance_m    : 21543.20
+# XmaxDistance_km   : 21.54
 ################################################################################
 ... [Aires Header Variables (Energy, Zenith, Seed, etc)] ...
 ... [AddAntenna List (Relative to core)] ...
