@@ -71,10 +71,10 @@ def validate_against_sry(sry_dir, original_event_name, db_primary, db_energy_GeV
 # MAIN EXECUTION
 # ==============================================================================
 def _get_amplitude_legend(cursor, config):
-    """Return a short '(method, units)' label describing how Amplitude was estimated."""
+    """Return a short '(method, units, trigger)' label describing how Amplitude was estimated."""
     settings = {}
     try:
-        rows = cursor.execute("SELECT Key, Value FROM RunSettings").fetchall()
+        rows = cursor.execute("SELECT Name, Value FROM RunSettings").fetchall()
         settings = {k: v for k, v in rows}
     except sqlite3.OperationalError:
         pass
@@ -83,17 +83,38 @@ def _get_amplitude_legend(cursor, config):
     if not interp and "EventGenerator" in config:
         interp = config["EventGenerator"].get("Interpolator", fallback="").strip()
 
+    trace_mode = (
+        settings.get("TraceMode")
+        or settings.get("ArseneTraceMode")
+        or settings.get("FarSimTraceMode")
+        or settings.get("RadioMorphing2TraceMode")
+        or (config["EventGenerator"].get("TraceMode", fallback="") if "EventGenerator" in config else "")
+    ).strip().lower()
+
+    if trace_mode == "adc":
+        units = "ADC"
+    elif trace_mode == "voltage":
+        units = "uV"
+    elif trace_mode in ("efield", "filtered"):
+        units = "uV/m"
+    elif interp in ("RadioMorphing", "RadioMorphing2"):
+        units = "uV/m"
+    else:
+        units = "arbitrary units"
+
+    trig_mode = settings.get("trigger_mode", "")
+    trig_chan = settings.get("trigger_channel", "")
+    trig_suffix = f", {trig_mode}/{trig_chan}" if (trig_mode and trig_chan) else ""
+
     if interp == "RadioMorphing2":
-        trace_mode = settings.get("RadioMorphing2TraceMode", "efield")
-        units = "uV" if trace_mode == "voltage" else "uV/m"
-        return f"RM2, {units}"
+        return f"RM2, {units}{trig_suffix}"
     if interp == "RadioMorphing":
-        return "RM1, uV/m"
+        return f"RM1, {units}{trig_suffix}"
     if interp == "select_cone":
         return "select_cone mock model, arbitrary units"
     if interp:
-        return f"{interp}, arbitrary units"
-    return "EventGenerator, arbitrary units"
+        return f"{interp}, {units}{trig_suffix}"
+    return f"EventGenerator, {units}{trig_suffix}"
 
 
 def main():
@@ -113,6 +134,8 @@ def main():
         sry_dir = utils.resolve_ini_path(config_file, sry_dir_raw)
     else:
         sry_dir = None
+    t_min_ns = sec.getfloat("Tmin", fallback=-250.0)
+    t_max_ns = sec.getfloat("Tmax", fallback=750.0)
 
     print("################################################################################")
     print(" ZHAireS Event E-Field Input Generator")
@@ -163,9 +186,10 @@ def main():
 
     # Query all events that triggered
 
-    cursor.execute(f"""
-        SELECT EventID, EventName, ShowerName, PrimaryType, Energy_GeV, Zenith_Deg, Azimuth_Deg, 
-               Core_N, Core_W, Core_U, Xmax_N, Xmax_W, Xmax_U, XmaxDistance_km, RandomSeed, EventWeight
+    cursor.execute("""
+        SELECT EventID, EventName, ShowerName, PrimaryType, Energy_GeV, Zenith_Deg, Azimuth_Deg,
+               Core_N, Core_W, Core_U, Xmax_N, Xmax_W, Xmax_U, XmaxDistance_km, RandomSeed,
+               EventWeight, NaturalRate_per_yr
         FROM Events
         WHERE EventWeight > 0
     """)
@@ -177,8 +201,9 @@ def main():
     n_failed = 0
 
     for row in events:
-        (event_id, event_name, shower_name, primary, energy, zenith, azimuth, 
-         core_n, core_w, core_u, xmax_n, xmax_w, xmax_u, xmaxdist_km, random_seed, weight) = row
+        (event_id, event_name, shower_name, primary, energy, zenith, azimuth,
+         core_n, core_w, core_u, xmax_n, xmax_w, xmax_u, xmaxdist_km, random_seed,
+         weight, nat_rate) = row
         
         energy_GeV = float(energy)
         task_name = f"{event_name}"
@@ -201,6 +226,8 @@ def main():
             f.write(f"# ShowerName        : {shower_name}\n")
             f.write(f"# EventName         : {event_name}\n")
             f.write(f"# EventWeight       : {weight:.6e}\n")
+            if nat_rate is not None:
+                f.write(f"# NaturalRate_per_yr: {float(nat_rate):.6e}\n")
             f.write(f"# CorePosition_NWU  : {core_n:.2f} {core_w:.2f} {core_u:.2f}\n")
             f.write(f"# XmaxPosition_NWU  : {xmax_n:.2f} {xmax_w:.2f} {xmax_u:.2f}\n")
             f.write(f"# XmaxDistance_km   : {xmaxdist_km:.2f}\n")
@@ -234,7 +261,7 @@ def main():
                     f.write(f"# {ant_id} {amplitude:.6e}\n")
                 f.write("####################################################################################\n\n")
             #requires input in meters
-            AiresInp.CreateTimeWindowInp(xmaxdist_km*1000.0, out_inp_path, Tmin=-250, Tmax=1000-250)
+            AiresInp.CreateTimeWindowInp(xmaxdist_km*1000.0, out_inp_path, Tmin=t_min_ns, Tmax=t_max_ns)
         else:
             print(f"  [Failed] No antennas found for Event {event_id}. Skipping.")
             n_failed += 1

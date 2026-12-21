@@ -5,6 +5,8 @@ import matplotlib.pyplot as plt
 import argparse
 import csv
 
+from TraceCodec import fetch_event_traces
+
 
 def cone_ground_intersection(xmax, core, cone_angle_deg, num_pts=361):
     """
@@ -237,17 +239,14 @@ def view_events_interactively(db_path):
             ).fetchone()
             if has_traces_tbl:
                 t_map = {}
-                for t_row in cursor.execute(
-                    "SELECT AntennaID, Time, Ex, Ey, Ez FROM AntennaTraces WHERE EventID=?",
-                    (ev_id,),
-                ).fetchall():
-                    t_arr = np.frombuffer(t_row[1], dtype=np.float32)
-                    ex_arr = np.frombuffer(t_row[2], dtype=np.float32)
-                    ey_arr = np.frombuffer(t_row[3], dtype=np.float32)
-                    ez_arr = np.frombuffer(t_row[4], dtype=np.float32)
+                for rec in fetch_event_traces(cursor, ev_id):
+                    t_arr = rec["Time"]
+                    ex_arr = rec["Ex"]
+                    ey_arr = rec["Ey"]
+                    ez_arr = rec["Ez"]
                     if len(t_arr) > 0:
                         idx_pk = int(np.argmax(ex_arr**2 + ey_arr**2 + ez_arr**2))
-                        t_map[str(t_row[0])] = float(t_arr[idx_pk])
+                        t_map[rec["AntennaID"]] = float(t_arr[idx_pk])
                 if all(str(aid) in t_map for aid in ant_ids):
                     color_vals = np.array([t_map[str(aid)] for aid in ant_ids], dtype=float)
                     cbar_label = 'Peak Arrival Time (ns)'

@@ -57,9 +57,9 @@ RLimsTables 100 m 20 km
 SaveNotInFile lgtpcles All
 SaveNotInFile grdpcles All
 
-#This is for the job to finish before it runs out of wall time in Lyon (48hs)
-MaxCpuTimePerRun 120 min
-RunsPerProcess 23
+#This is for the job to finish before it runs out of wall time (6hs queue: 6 x 57 min = 5h42m)
+MaxCpuTimePerRun 57 min
+RunsPerProcess 6
 #This is to make Aires use the local $TMPDIR for the Scratch. 
 #This will speed up the simulation and reduce the load on sps
 Import TMPDIR

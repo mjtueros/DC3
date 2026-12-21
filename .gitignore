@@ -43,6 +43,7 @@ env_312/
 /4-DC3EventGenerator/ArseneInterpolator/models/antenna/*.npz
 /4-DC3EventGenerator/FarSimInterpolator/FarSim/
 /4-DC3EventGenerator/FarSimInterpolator/FarSim1.2/
+/DUTriggerSim/commissioning_efficiency/
 
 # Legacy RM1 debug library backup
 /DebugLibraryZHAires_RM1/
