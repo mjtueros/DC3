@@ -1,6 +1,10 @@
-# ZHAireS Event E-Field Input Generator
+# ZHAireS Event E-Field Input Generator & Stage 5 Tools
 
-Reads the SQLite database containing successfully triggered events and combines that geometric data with a ZHAireS skeleton template to produce ready-to-run `.inp` files for radio simulations.
+This directory contains the complete Stage 5 workflow for generating, collecting, and inspecting ZHAireS radio simulations:
+
+- **`SimpleDC3ZHAireSEventEfieldInputGenerator.py`**: Reads the Stage 4 SQLite database of triggered events and combines that geometric data with a ZHAireS skeleton template to produce ready-to-run `.inp` files for radio simulations.
+- **`CollectZHAireSResults.py`**: Standalone server-side collector that packs completed Stage 2 particle-only showers and Stage 5 ZHAireS radio runs (`.sry`, `antpos.dat`, `a*.trace`) into a single compact `TraceCodec`-compressed SQLite database.
+- **`DC3EventViewer.py`**: Pedagogical database reader and interactive event display showing how to iterate over `CollectZHAireSResults.py` databases, decode traces, apply `ArseneRF` / `FarSimRF` / 50–250 MHz bandpass filtering, evaluate threshold or FLT0 triggers, and inspect waveforms.
 
 ## Usage
 
@@ -81,3 +85,45 @@ python3 CollectZHAireSResults.py \
 - **`RadioEvents`**: `EventName`, `Ring` (`'inner'`/`'outskirts'`), `ShowerName` join key, `.sry` physics/CPU metadata, `GroundAlt_m`, `NAntennas_SRY`, `NAntennas_Traces`, `HasAllTraces`.
 - **`Antennas`**: `antpos.dat` coordinates (`AntennaID`, `Rel_N`, `Rel_W`, `Abs_Z`), `NSamples`, `t0`, `dt`, and precomputed E-field peaks (`Peak_Ex/Ey/Ez_abs`, `Peak_Mod`, `Peak_Ex/Ey/Ez_pos`).
 - **`ZHAireSTraces`**: `t0`, `dt`, and `zlib`-compressed `float32` raw E-field BLOBs (`Ex`, `Ey`, `Ez`), directly decodable locally with `4-DC3EventGenerator/TraceCodec.py`. Automatically parses both split `a*.trace` files and unsplit `timefresnel-root.dat`.
+
+---
+
+## Pedagogical Database Reader & Interactive Event Viewer (`DC3EventViewer.py`)
+
+**`DC3EventViewer.py`** is a pedagogical example and interactive event display showing how to open the SQLite database produced by `CollectZHAireSResults.py`, loop over events in `RadioEvents`, decode the `TraceCodec`-compressed raw E-field traces in `ZHAireSTraces`, apply an optional RF chain or bandpass filter, evaluate an optional trigger, and visualize the event footprint and 3-component waveforms.
+
+All CLI parsing, RF/trigger plumbing, and Matplotlib UI code are isolated into helper functions so that `main()` serves as a clean template for writing custom downstream analyses.
+
+### Usage Examples
+
+```bash
+# Interactive viewer with ArseneRF (ADC) and 30 ADC positive X-or-Y trigger:
+python3 5-DC3EventEfieldInputGenerator/DC3EventViewer.py \
+    DC3.1A/DC3.1A_ZHAireS_Results.sqlite --event 0 \
+    --rf arsene --rf-mode adc --trigger threshold --threshold 30
+
+# FarSim 1.2 RF chain (ADC) with hardware FLT0 trigger (notch39 + FIR120, sigma=6 ADC):
+python3 5-DC3EventEfieldInputGenerator/DC3EventViewer.py \
+    DC3.1A/DC3.1A_ZHAireS_Results.sqlite --event 0 \
+    --rf farsim --trigger flt0 --flt0-sigma 6
+
+# Compare BOTH RF chains (ArseneRF + FarSimRF + raw E-field on secondary y-axis) with full GP65 array context:
+python3 5-DC3EventEfieldInputGenerator/DC3EventViewer.py \
+    DC3.1A/DC3.1A_ZHAireS_Results.sqlite --event 0 \
+    --rf both --rf-mode adc --trigger threshold --threshold 30 \
+    --antennas-csv 4-DC3EventGenerator/GRAND_GP65_RTK_positions_Corrected.csv
+
+# 50-250 MHz Butterworth bandpass on raw E-field with 100 uV/m modulus trigger (export PNG):
+python3 5-DC3EventEfieldInputGenerator/DC3EventViewer.py \
+    DC3.1A/DC3.1A_ZHAireS_Results.sqlite --event 0 \
+    --rf bandpass --trigger threshold --threshold 100 \
+    --trigger-channel modulus --save event0_bp.png
+```
+
+### Key Options
+- `--ring {all,inner,outskirts}`, `--event <index|name_substr>`, `--max-events <N>`: Select which event(s) to iterate over.
+- `--rf {arsene,farsim,both,bandpass,none}`, `--rf-mode {adc,voltage}`, `--show-efield`: Apply `ArseneRF` (`AntennaResponse.py`), `FarSimRF v1.2` (`FarSimAntennaResponse.py`), **both** RF chains simultaneously (`--rf both`, overlaying `ArseneRF` solid, `FarSimRF` dashed, and raw E-field on the secondary y-axis), a 50–250 MHz Butterworth bandpass filter (`--bp-low-mhz`, `--bp-high-mhz`), or keep raw 2 GHz E-field traces. Pass `--show-efield` with any single RF/filter mode to overlay the raw E-field `[uV/m]` on the secondary y-axis.
+- `--trigger {none,threshold,flt0}`: Apply `TriggerEvaluator` (`--threshold`, `--trigger-mode`, `--trigger-channel`), hardware FLT0 via `DUTriggerSim/FLT0Interface.py` (`--flt0-sigma`, `--flt0-no-filters`), or no trigger.
+- `--antennas-csv <path.csv>`: Optional full-array antenna positions CSV (e.g. `4-DC3EventGenerator/GRAND_GP65_RTK_positions_Corrected.csv`) to plot all array DUs in context around the shower core and triggered footprint.
+- `--save <path.png>`: Export a static side-by-side footprint + waveform summary PNG instead of opening interactive windows. In interactive mode, the antenna footprint map opens on top of the trace window (computing signals on demand one event at a time): **left-click** antennas to toggle their waveforms, press **`n` / `Right` / `Enter` / `Space`** (or close the windows) for the next event, **`p` / `Left` / `Backspace`** for the previous event, and **`q` / `Esc`** to quit.
+- **Graceful fallbacks:** If optional external repositories (`DU_response_computation`, `FarSim1.2`, or `DUTriggerSim/commissioning_efficiency`) or `--antennas-csv` are missing in a minimal DC3 installation, the viewer prints a clear warning and falls back cleanly (e.g., to 50–250 MHz bandpass filtering or no trigger) without crashing.

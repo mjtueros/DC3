@@ -2,6 +2,14 @@
 
 This directory contains `FLT0Interface.py`, the DC3 Python interface to the external GRAND `commissioning_efficiency` repository (`DUTriggerSim/commissioning_efficiency/`) for evaluating the GP65/GP300 digital filter chain and offline FLT0 hardware trigger on DC3 antenna traces.
 
+## Installation (`commissioning_efficiency` Repository)
+
+The external `commissioning_efficiency` repository is git-ignored and must be cloned once into `DUTriggerSim/commissioning_efficiency/` from [https://github.com/icokeDuanbh/commissioning_efficiency](https://github.com/icokeDuanbh/commissioning_efficiency):
+
+```bash
+git clone https://github.com/icokeDuanbh/commissioning_efficiency.git DUTriggerSim/commissioning_efficiency
+```
+
 ## Components
 
 - **`FLT0Interface.py`**: CWD-independent wrapper around:
